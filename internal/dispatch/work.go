@@ -406,6 +406,7 @@ func (s *Service) runState(ctx context.Context, number int64, timed bool) (bool,
 				}
 				return sp, nil
 			})}
+	defer func() { s.logMemory(number, a.Name, r.gate) }()
 	if err := r.execute(ctx); err != nil {
 		var saved *savedWork
 		if r.stoppedByTime(err) {
@@ -574,6 +575,8 @@ type stateRun struct {
 	// settles it. nil otherwise. continues is set when the run goes on from that work (#725).
 	unfinished *unfinishedRecord
 	continues  bool
+	// cause is why the run failed, once it is settled (stateRun.causeOf).
+	cause usage.Cause
 }
 
 func (r *stateRun) execute(ctx context.Context) error {
@@ -841,7 +844,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 		}
 		if left := s.States.Work.WithMarkers(merge.Conflicts); len(left) > 0 {
 			if attempt == MaxAttempts {
-				return out, fmt.Errorf("the merge conflicts in %s are not resolved after %d attempts", quoteAll(left), attempt)
+				return out, ofWork(fmt.Errorf("the merge conflicts in %s are not resolved after %d attempts", quoteAll(left), attempt))
 			}
 			t = fixedTask(followUpPart, fmt.Sprintf("These files still hold conflict markers (`<<<<<<<` or `>>>>>>>`): %s. Resolve the conflicts in them, keeping the intent of both sides, then finish with the same report format as before.", quoteAll(left)))
 			next = callMarkers
@@ -1314,7 +1317,7 @@ func addResult(dst *agent.Result, res agent.Result) {
 // check, the last one included, may have stopped early and measures only a part.
 func (r *stateRun) runChecks(ctx context.Context) (failed, output string, err error) {
 	start := r.s.now()
-	results, failed, output, err := r.s.checkStep(ctx, false)
+	results, failed, output, err := r.s.checkStep(ctx, r.resumeGate(), false)
 	r.work.checked(results, len(r.resumeGate().calls))
 	if err == nil {
 		r.resumeGate().measured(r.s.now().Sub(start), failed == "")
@@ -1327,18 +1330,19 @@ func (r *stateRun) runChecks(ctx context.Context) (failed, output string, err er
 // `harness eval` scores a replayed change by. A check the job deadline stopped is no failing check:
 // it returns the *jobDeadlineError.
 func (s *Service) RunChecks(ctx context.Context) (failed, output string, err error) {
-	_, failed, output, err = s.checkStep(ctx, false)
+	_, failed, output, err = s.checkStep(ctx, nil, false)
 	return failed, output, err
 }
 
 // checkStep is RunChecks with the result of each check, in the project's order; with all set, it goes on
-// past a failing check. A check the job deadline cut, and one that never ran, is not completed.
-func (s *Service) checkStep(ctx context.Context, all bool) (results []nextactions.CheckResult, failed, output string, err error) {
+// past a failing check. A check the job deadline cut, and one that never ran, is not completed. The
+// memory counts for the run of gate g (runCheck).
+func (s *Service) checkStep(ctx context.Context, g *resumeGate, all bool) (results []nextactions.CheckResult, failed, output string, err error) {
 	for _, c := range s.States.Project.Checks {
 		results = append(results, nextactions.CheckResult{Command: c, Result: nextactions.CheckNotCompleted})
 	}
 	for i, r := range results {
-		out, err := s.runCheck(ctx, r.Command)
+		out, err := s.runCheck(ctx, g, r.Command)
 		var jd *jobDeadlineError
 		if errors.As(err, &jd) {
 			return results, "", "", err

@@ -11,12 +11,13 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/memwatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 // runUsage is what a run's usage record says beyond the agent's figures: which run it is, the
-// ticket it was for, and, for a failed run, why it failed (causeOf).
+// ticket it was for, and, for a failed run, why it failed (resumeGate.causeOf).
 type runUsage struct {
 	id       string
 	ticket   int64
@@ -29,6 +30,8 @@ type runUsage struct {
 	// order, the budget found again at its turn-limit resume, nil (or missing) for the start's budget.
 	budget     *float64
 	segBudgets []*float64
+	// memory are the memory figures of the whole run, for its own record; zero when it was not measured.
+	memory memwatch.Figures
 }
 
 // segmentBudget is the budget of the record of resumed segment i (from 0).
@@ -39,9 +42,16 @@ func (u runUsage) segmentBudget(i int) *float64 {
 	return u.budget
 }
 
-// failedWith returns u with the cause of a run that failed with err.
-func (u runUsage) failedWith(err error) runUsage {
-	u.cause = causeOf(err)
+// measuredBy returns u with the memory figures of the run of gate g.
+func (u runUsage) measuredBy(g *resumeGate) runUsage {
+	u.memory = g.figures()
+	return u
+}
+
+// failedWith returns u with the cause and the memory figures of the run of gate g, which failed with err.
+func (u runUsage) failedWith(g *resumeGate, err error) runUsage {
+	u = u.measuredBy(g)
+	u.cause = g.causeOf(err)
 	return u
 }
 
@@ -67,7 +77,8 @@ func (s *Service) closing(u runUsage, a agent.Agent, r agent.Result, o usage.Out
 
 // closingUntil is closing for a run that resumes once the usage limit resets at until; the zero time
 // for any other run. Only a run that resumes records it (TD-3). Every record of the run carries the
-// outcome and the reset time; a deferred run has no cause.
+// outcome and the reset time; a deferred run has no cause. A run with the cause memory says so in a
+// paragraph before the footer, here only, so that every report does (#816).
 func (s *Service) closingUntil(u runUsage, a agent.Agent, r agent.Result, o usage.Outcome, until time.Time) string {
 	recs := s.records(u, a, r, o)
 	lines := make([]string, 0, len(recs))
@@ -78,7 +89,11 @@ func (s *Service) closingUntil(u runUsage, a agent.Agent, r agent.Result, o usag
 		}
 		lines = append(lines, usage.Format(rec))
 	}
-	return footerNoted(a, r, s.RunURL, u.sizing.note()) + "\n" + strings.Join(lines, "\n")
+	short := ""
+	if until.IsZero() && recs[0].Cause == usage.CauseMemory {
+		short = memorySentence(a.Name, u.memory) + "\n\n"
+	}
+	return short + footerNoted(a, r, s.RunURL, u.sizing.note()) + "\n" + strings.Join(lines, "\n")
 }
 
 // records are the usage records of a run of agent a that used r, in run order: the run's own, under
@@ -91,6 +106,7 @@ func (s *Service) records(u runUsage, a agent.Agent, r agent.Result, o usage.Out
 	}
 	out := []usage.Record{s.record(u, a, base, o)}
 	out[0].Problems = r.Problems // the run's own record only, on any outcome (FR-5)
+	recordMemory(&out[0], u.memory)
 	for i, seg := range r.Segments {
 		su := u
 		su.id = u.id + "-r" + strconv.Itoa(i+1)
@@ -161,7 +177,7 @@ func (s *Service) record(u runUsage, a agent.Agent, r agent.Result, o usage.Outc
 // usageContext is the record context of a state run: with the budgets its checks settled when its
 // start had one (budgetSettled).
 func (r *stateRun) usageContext() runUsage {
-	u := runUsage{id: r.s.runID(r.claim.ID, false), ticket: r.is.Number, workflow: r.w.Ref(), sizing: r.sizing}
+	u := runUsage{id: r.s.runID(r.claim.ID, false), ticket: r.is.Number, workflow: r.w.Ref(), sizing: r.sizing}.measuredBy(r.gate)
 	if r.budgetSettled {
 		b := r.budget
 		u.budget = &b
@@ -190,7 +206,9 @@ func (r *stateRun) closing(o usage.Outcome) string {
 
 // failedClosing ends the comment of a state run that failed with err: its records carry the cause.
 func (r *stateRun) failedClosing(err error) string {
-	return r.s.closing(r.usageContext().failedWith(err), r.agent, r.spent, usage.Failed)
+	u := r.usageContext()
+	u.cause = r.causeOf(err)
+	return r.s.closing(u, r.agent, r.spent, usage.Failed)
 }
 
 // deferredClosing ends the comment of a state run the usage limit stopped, which resumes after until:

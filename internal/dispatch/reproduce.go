@@ -65,7 +65,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 		}
 		if left := s.States.Work.WithMarkers(merge.Conflicts); len(left) > 0 {
 			if attempt == MaxAttempts {
-				return fmt.Errorf("the merge conflicts in %s are not resolved after %d attempts", quoteAll(left), attempt)
+				return ofWork(fmt.Errorf("the merge conflicts in %s are not resolved after %d attempts", quoteAll(left), attempt))
 			}
 			t = fixedTask(followUpPart, fmt.Sprintf("These files still hold conflict markers (`<<<<<<<` or `>>>>>>>`): %s. Resolve the conflicts in them, keeping the intent of both sides, then finish with the same report format as before, including `TEST:`.", quoteAll(left)))
 			next = callMarkers
@@ -82,7 +82,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 		}
 		command := testCommand(m[1])
 		start := s.now()
-		out, runErr := s.runCheck(ctx, command)
+		out, runErr := s.runCheck(ctx, r.resumeGate(), command)
 		var jd *jobDeadlineError
 		if errors.As(runErr, &jd) {
 			return runErr // the job's time ran out: no verdict on the test
@@ -93,9 +93,9 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 		case runErr != nil && !didNotRun(runErr): // the test ran and fails: the bug is reproduced
 			return r.deliverReproduction(ctx, branch, res.Text, command, out)
 		case attempt == MaxAttempts && runErr != nil:
-			return fmt.Errorf("the test command `%s` did not run (%v), so it proves nothing", command, runErr)
+			return ofWork(fmt.Errorf("the test command `%s` did not run (%v), so it proves nothing", command, runErr))
 		case attempt == MaxAttempts:
-			return fmt.Errorf("the test `%s` passes after %d attempts, so it does not reproduce the bug", command, attempt)
+			return ofWork(fmt.Errorf("the test `%s` passes after %d attempts, so it does not reproduce the bug", command, attempt))
 		case runErr != nil:
 			t = fixedTask(followUpPart, testNotRunTask(command, runErr, out))
 		default:

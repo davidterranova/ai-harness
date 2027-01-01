@@ -117,6 +117,16 @@ type Record struct {
 	// again at a turn-limit resume for that segment. Absent from a run whose start no budget check
 	// settled (an `/ai ask`, a line thread, a command's run) and from a record written before it existed.
 	BudgetUSD *float64 `json:"budget_usd,omitempty"`
+	// The memory of the run, over all its calls and checks; only on the run's own record, whatever its
+	// outcome, and each absent when it was not measured and from a record written before they existed.
+	// MemoryPeakBytes is the highest use without the file cache that can be reclaimed, MemoryLimitBytes
+	// the limit at that time, and MemoryScope whether both are the job's ("job") or those of the whole
+	// machine ("machine"). MemoryPressureS is the time under pressure in seconds, 0 only when the run was
+	// measured and met none.
+	MemoryPeakBytes  *int64   `json:"memory_peak_bytes,omitempty"`
+	MemoryLimitBytes *int64   `json:"memory_limit_bytes,omitempty"`
+	MemoryScope      string   `json:"memory_scope,omitempty"`
+	MemoryPressureS  *float64 `json:"memory_pressure_s,omitempty"`
 }
 
 // segmentID reads the run id of a resumed segment: "<run>-r<n>", n from 1.
@@ -389,11 +399,14 @@ const (
 	CauseCannotStart Cause = "cannot_start"
 	// CauseOther: any other failure.
 	CauseOther Cause = "other"
+	// CauseMemory: the call or the check that made the run fail ended while the job had been short of
+	// memory for a while, whatever stopped it.
+	CauseMemory Cause = "memory"
 )
 
 // Causes are the causes a failed run can have, in the order readers show them. A run refused at the
 // ticket's budget is not a failed run (Run.Refused), so it has no cause.
-var Causes = []Cause{CauseTurnLimit, CauseTimeout, CauseJobDeadline, CauseChecks, CauseReport, CauseCannotStart, CauseOther}
+var Causes = []Cause{CauseTurnLimit, CauseTimeout, CauseJobDeadline, CauseChecks, CauseReport, CauseCannotStart, CauseOther, CauseMemory}
 
 // KnownCause tells whether c is one of Causes.
 func KnownCause(c Cause) bool {

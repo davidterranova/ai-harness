@@ -59,7 +59,7 @@ func (r *stateRun) preview(ctx context.Context, name, pageURL, source string) (s
 	for _, width := range mockupWidths {
 		picture := pictureName(name, width)
 		command := renderCommand(s.States.Project.MocksRender, filepath.Base(dir), name, width)
-		if out, err := s.runCheck(ctx, command); err != nil {
+		if out, err := s.runCheck(ctx, r.resumeGate(), command); err != nil {
 			return "", fmt.Errorf("render at %d px: %w: %s", width, err, clip(out, 500))
 		}
 		data, err := readPicture(root, picture)

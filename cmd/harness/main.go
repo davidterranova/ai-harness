@@ -53,6 +53,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/knowncauses"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/memwatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/mockstore"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
@@ -364,6 +365,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	defer stopSandbox()
 	d.Runner = sandboxedRunner(claudeRunner(conf.agents.Claude, conf.proj.Claude.Auth, os.Environ(), getenv, log), sb)
 	d.Mocks = mockPublisher(client.Repo(), log, getenv)
+	d.Memory = memwatch.Files{Root: "/"}
 	d.Dir = dir
 	// Before the first agent call of each run base and subagent plan, at no Claude cost (#474).
 	d.Preflight = newPreflight(sb, conf.proj.Checks)

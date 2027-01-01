@@ -219,7 +219,7 @@ func (r *stateRun) saveUnfinished(ctx context.Context, cause error) (*savedWork,
 		ctx, cancel = context.WithTimeout(ctx, s.Deadline.Add(saveLimit).Sub(s.now()))
 		defer cancel()
 	}
-	log := []any{"issue", r.is.Number, "agent", r.agent.Name, "branch", w.branch, "cause", string(causeOf(cause))}
+	log := []any{"issue", r.is.Number, "agent", r.agent.Name, "branch", w.branch, "cause", string(r.causeOf(cause))}
 	saved, err := r.save(ctx, cause)
 	switch {
 	case errors.Is(err, errStopped), errors.Is(err, errLost):
@@ -312,7 +312,7 @@ func (r *stateRun) finalChecks(ctx context.Context) []nextactions.CheckResult {
 	}
 	if calls := len(r.resumeGate().calls); calls > r.work.calls {
 		// Its error is only the deadline's, which leaves the checks from there on not completed.
-		results, _, _, _ := r.s.checkStep(ctx, true)
+		results, _, _, _ := r.s.checkStep(ctx, r.resumeGate(), true)
 		r.work.checked(results, calls)
 	}
 	if r.work.checks == nil {
@@ -469,7 +469,7 @@ func (r *stateRun) failUnfinished(ctx context.Context, err error, saved *savedWo
 			pull, opened = saved.earlier.Pull, saved.earlier.Opened
 		}
 		line, err := unfinishedRecord{V: unfinishedVersion, State: unfinishedKept, Ticket: number, Agent: name, Branch: r.work.branch,
-			Pull: pull, Opened: opened, SHA: saved.sha, Cause: string(causeOf(err)), Stop: saved.stop, Checks: saved.checks}.line()
+			Pull: pull, Opened: opened, SHA: saved.sha, Cause: string(r.causeOf(err)), Stop: saved.stop, Checks: saved.checks}.line()
 		if err != nil {
 			return err
 		}

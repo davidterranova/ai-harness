@@ -133,20 +133,22 @@ func (r *stateRun) critiqueUX(ctx context.Context, w writtenRefinement, in refin
 	var spent agent.Result
 	var out string
 	s.Log.Info("UX critique started", "issue", n, "agent", a.Name)
-	_, err = r.attempts(ctx, a, r.newGate(), t, "Finish with `CRITIQUE: none`, or a `CRITIQUE:` line followed by your points. Do not ask a question.", func(res agent.Result) { addResult(&spent, res) }, true,
+	g := r.newGate()
+	_, err = r.attempts(ctx, a, g, t, "Finish with `CRITIQUE: none`, or a `CRITIQUE:` line followed by your points. Do not ask a question.", func(res agent.Result) { addResult(&spent, res) }, true,
 		func(text string, _ bool) ([]string, error) {
 			var problems []string
 			out, problems = parseCritique(text)
 			return problems, nil
 		})
-	u := r.usageContext()
+	s.logMemory(n, a.Name, g)
+	u := r.usageContext().measuredBy(g)
 	u.id += "-" + uxCriticAgent
 	u.budget, u.segBudgets = u.lastBudget(), nil
 	res := uxRound{}
 	outcome := usage.OK
 	switch {
 	case err != nil:
-		outcome, u = usage.Failed, u.failedWith(err)
+		outcome, u = usage.Failed, u.failedWith(g, err)
 		res = skipped(runFailure(err))
 	case out == "":
 		res.section = "\n**UX critique:** nothing to change.\n"

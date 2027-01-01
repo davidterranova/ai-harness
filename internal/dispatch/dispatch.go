@@ -19,6 +19,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/memwatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/preflight"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
@@ -172,6 +173,10 @@ type Service struct {
 	// first path that is not, or an error when the probe itself could not run. Nil when the job's calls
 	// run without a sandbox (EC-5); its outcome is never cached.
 	TextProbe func(ctx context.Context, req agent.Request, paths []string) (unreadable string, err error)
+	// Memory is where the memory of the job is read while an agent call or a check runs (#816); nil measures
+	// nothing. memoryEvery is the time between two samples, memwatch.Every when 0 (a test's).
+	Memory      memwatch.Source
+	memoryEvery time.Duration
 	// EnsureVersionLabels creates the labels of a workflow version that the repository lacks, before
 	// `/ai migrate` moves a ticket to it (boardsync.Service.EnsureVersionLabels, which cmd/harness gives
 	// it). Nil creates none, and a move to a version without its labels then fails.
@@ -509,6 +514,7 @@ func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent
 	}
 	g := s.commandGate(func(ctx context.Context) int64 { return s.askUsage(ctx, is, pr, claim.ID, false).ticket })
 	res, runErr := s.runAgent(ctx, number, a, t, g, "")
+	s.logMemory(number, a.Name, g)
 	if onPull {
 		s.discardPull(ctx, number)
 	}
@@ -519,7 +525,7 @@ func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent
 			}
 			keep = keptLabel(is)
 		}
-		return s.askLimited(ctx, is, pr, cmd, a, claim.ID, res, lim, keep)
+		return s.askLimited(ctx, is, pr, cmd, a, claim.ID, g, res, lim, runErr, keep)
 	}
 	if runErr != nil {
 		s.Log.Error("agent run failed", "issue", number, "agent", a.Name, "error", runErr)
@@ -530,13 +536,13 @@ func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent
 			s.setAgentLabel(ctx, number, keep)
 		}
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n%s\n\n%s",
-			a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, false).failedWith(runErr), a, res, usage.Failed))
+			a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, false).failedWith(g, runErr), a, res, usage.Failed))
 		return s.postAnswer(ctx, number, claim.ID, replyBody(cmd, body))
 	}
 	if mine {
 		s.setAgentLabel(ctx, number, keep)
 	}
-	return s.postAnswer(ctx, number, claim.ID, replyBody(cmd, fmt.Sprintf("%s\n\n%s", strings.TrimSpace(res.Text), s.closing(s.askUsage(ctx, is, pr, claim.ID, false), a, res, usage.OK))))
+	return s.postAnswer(ctx, number, claim.ID, replyBody(cmd, fmt.Sprintf("%s\n\n%s", strings.TrimSpace(res.Text), s.closing(s.askUsage(ctx, is, pr, claim.ID, false).measuredBy(g), a, res, usage.OK))))
 }
 
 // keptLabel is the ai/* label a question on is puts back once it is answered, "" for none.
@@ -554,9 +560,9 @@ func keptLabel(is forge.Issue) string {
 // reply carries the deferral marker, so the question is answered once the limit resets. On a pull
 // request, or an issue that already waits for a reset (TD-2), the reply gives the reset time and asks
 // to post the question again after it (FR-22). Only the deferral records the reset time (TD-3).
-func (s *Service) askLimited(ctx context.Context, is forge.Issue, pr forge.PullRequest, cmd Command, a agent.Agent, claim int64, res agent.Result, lim *agent.UsageLimitError, keep string) error {
+func (s *Service) askLimited(ctx context.Context, is forge.Issue, pr forge.PullRequest, cmd Command, a agent.Agent, claim int64, g *resumeGate, res agent.Result, lim *agent.UsageLimitError, runErr error, keep string) error {
 	number := is.Number
-	u := s.askUsage(ctx, is, pr, claim, false)
+	u := s.askUsage(ctx, is, pr, claim, false).measuredBy(g)
 	waiting := false
 	if !is.IsPull {
 		entry, ok, w := s.commandDeferral(ctx, is)
@@ -574,7 +580,7 @@ func (s *Service) askLimited(ctx context.Context, is forge.Issue, pr forge.PullR
 	s.setAgentLabel(ctx, number, keep)
 	body := limitReply(a.Name, cmd.Verb, lim, waiting)
 	if limitSpent(lim, res) {
-		body += "\n\n" + s.closing(u.failedWith(lim), a, res, usage.Failed)
+		body += "\n\n" + s.closing(u.failedWith(g, runErr), a, res, usage.Failed)
 	}
 	return s.postAnswer(ctx, number, claim, replyBody(cmd, body))
 }
