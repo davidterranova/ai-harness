@@ -33,9 +33,9 @@ type ToolCall struct {
 	Ended bool
 }
 
-// describe says what the last tool call of a call was; c is nil when none was started. The summary is
+// Describe says what the last tool call of a call was; c is nil when none was started. The summary is
 // inline code, so that nothing in it acts as Markdown where the text is posted.
-func (c *ToolCall) describe() string {
+func (c *ToolCall) Describe() string {
 	if c == nil {
 		return "no tool call was started"
 	}
@@ -63,7 +63,7 @@ func (e *StalledError) Error() string {
 
 // Detail says how long the silence was and what the last tool call was.
 func (e *StalledError) Detail() string {
-	return fmt.Sprintf("its CLI sent no event for %s, and %s", e.Silence.Round(time.Second), e.Last.describe())
+	return fmt.Sprintf("its CLI sent no event for %s, and %s", e.Silence.Round(time.Second), e.Last.Describe())
 }
 
 // silent is the cause a call's context is cancelled with at the silence limit.

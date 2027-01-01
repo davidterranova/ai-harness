@@ -263,12 +263,12 @@ func (s *Service) grantedCap(ticket int64, n int) int {
 // neutralise breaks the engine's markers that count, the usage record, the review count, the stop at
 // the cap, the deferral, the refusal, the CI handoff's applied and dismissed markers, the opt-in
 // suites' records (optin.MarkerRe), the head and CI-fix records (#557), the marks of the comments on a
-// part's merge (#695), and the record and the statement of unfinished work (#724), in text an agent or a
-// person wrote, before the engine posts it. It keeps the text readable: "ai-harness:usage" becomes
-// "ai-harness: usage".
+// part's merge (#695), the record and the statement of unfinished work (#724), and the record of a
+// partial merge (#814), in text an agent or a person wrote, before the engine posts it. It keeps the text
+// readable: "ai-harness:usage" becomes "ai-harness: usage".
 func neutralise(text string) string {
 	text = usage.Neutralise(text)
-	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused, anyCIMark, optin.MarkerRe, anyHeadOrCIFix, anyMergeMark, anyUnfinished} {
+	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused, anyCIMark, optin.MarkerRe, anyHeadOrCIFix, anyMergeMark, anyUnfinished, anyPartialMerge} {
 		text = re.ReplaceAllStringFunc(text, func(m string) string {
 			return m[:len("ai-harness:")] + " " + m[len("ai-harness:"):]
 		})

@@ -429,8 +429,8 @@ func TestResolveConflictsNamesTheRefusedCall(t *testing.T) {
 			clock.t = e.svc.Deadline.Add(-tt.start)
 			e.svc.Runner = &afterRunner{Runner: e.runner, after: func() { clock.t = e.svc.Deadline.Add(-tt.end) }}
 			report := e.report(t, e.command(t, 5, ""))
-			if len(e.runner.tasks) != tt.calls || len(e.work.pushed) != 0 {
-				t.Errorf("%d calls, pushed %v; want %d and no push", len(e.runner.tasks), e.work.pushed, tt.calls)
+			if len(e.runner.tasks) != tt.calls || slices.Contains(e.work.pushed, "ai/5-x") || len(e.work.pushed) != tt.calls { // #814: the work of a call is kept
+				t.Errorf("%d calls, pushed %v; want %d, and no push to the pull request's branch", len(e.runner.tasks), e.work.pushed, tt.calls)
 			}
 			for _, w := range tt.want {
 				if !strings.Contains(strings.ToLower(report), strings.ToLower(w)) {

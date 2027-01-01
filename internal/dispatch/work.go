@@ -26,6 +26,11 @@ type Workspace interface {
 	MergeBase(ctx context.Context, branch, base string) (gitops.MergeResult, error)
 	MergeBaseAs(ctx context.Context, branch, base, message string) (gitops.MergeResult, error)
 	MergeRemote(ctx context.Context, branch string) (gitops.MergeResult, error)
+	// ContinueMerge continues the merge of the base in progress from a kept partial merge; why says why it
+	// cannot be used.
+	ContinueMerge(ctx context.Context, base string, kept gitops.KeptMerge, fresh gitops.MergeResult) (m gitops.MergeResult, why string, err error)
+	// WorkTree is a hash of what Commit would record, CI files left out.
+	WorkTree(ctx context.Context) (string, error)
 	WithMarkers(paths []string) []string
 	Changed(ctx context.Context) ([]string, error)
 	// Edited lists the paths edited after a merge in progress: unstaged and untracked ones.
