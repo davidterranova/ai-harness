@@ -2,7 +2,9 @@ package nextactions
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"iter"
 	"slices"
 	"strings"
 
@@ -27,6 +29,28 @@ const (
 	TurnOther
 )
 
+// Answer is what the rule says of a ticket: whose turn it is, and, in review, what holds the ticket. The label
+// needs/you and the expected next step both follow it (TD-1 of #810).
+type Answer struct {
+	Turn   Turn
+	Reason string
+	// Hold is what the expected next step names on a ticket in review; nil when nothing holds it.
+	Hold *Hold
+	// Unread is why what holds the ticket is not known; the step then names no hold.
+	Unread error
+}
+
+// Seen is what the rule knows of a ticket in review when it asks for the holds.
+type Seen struct {
+	Turn Turn
+	// Due tells that the agent of the state is due, and Starts that a job will start it.
+	Due, Starts bool
+	// Pull is the open pull request, nil when there is none or, with an agent due, when it was not read.
+	Pull *forge.PullRequest
+	// Step is the answer of EngineStep.
+	Step string
+}
+
 // Facts answers what the ticket itself does not say. It never writes. The dispatch package implements it
 // (Service.TurnFacts), with the checks the engine acts on.
 type Facts interface {
@@ -36,7 +60,8 @@ type Facts interface {
 	// OpenPull is the open pull request that implements the ticket; ok is false when there is none.
 	OpenPull(ctx context.Context, ticket int64) (pr forge.PullRequest, ok bool, err error)
 	// EngineStep names the engine's own next step on a ticket in review, "" when none is due: a CI fix
-	// round, the resolution of a conflict, a catch-up with the parent branch or the merge of a part.
+	// round, the rerun of a cancelled CI or its result, the resolution of a conflict, a catch-up with the
+	// parent branch or the merge of a part.
 	EngineStep(ctx context.Context, is forge.Issue, pr forge.PullRequest) (string, error)
 	// PullWaits names what on the pull request of the ticket waits for a person: a CI patch neither
 	// applied nor dismissed, an opt-in suite neither run nor dismissed, or the permission to read Actions
@@ -49,6 +74,9 @@ type Facts interface {
 	// OpenBlockers are the open issues that block the ticket, in number order. A platform with no
 	// dependency list for the ticket gives none.
 	OpenBlockers(ctx context.Context, ticket int64) ([]int64, error)
+	// Holds gives what holds a ticket in review, in the order of the kinds, and reads each only when it is
+	// asked for it. An error ends it.
+	Holds(ctx context.Context, is forge.Issue, seen Seen) iter.Seq2[Hold, error]
 }
 
 // CI is where the CI of a commit stands.
@@ -160,101 +188,133 @@ func BlockersShow(w workflow.Workflow, st workflow.State) bool {
 	return starts || standingOf(true, nil, w, st) != standQueue
 }
 
-// whoseTurn is the rule: whose turn it is on ticket is, in state st of w, and why. It asks facts only for
-// what the line it reaches needs (NFR-1 of #715); without facts, or with an error, the answer is unknown.
-// The blockers come last: they are read only where they can turn "a person" into "no person" (TD-1 of #744).
-func whoseTurn(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State, facts Facts) (turn Turn, reason string, err error) {
-	turn, reason, err = unblockedTurn(ctx, is, w, st, facts)
-	if err != nil || turn != TurnPerson || !blockersSettle(is.Open, is.Labels, w, st) {
-		return turn, reason, err
+// whoseTurn is the rule: whose turn it is on ticket is, in state st of w, why, and what holds it in review. It
+// asks facts only for what the line it reaches needs (NFR-1 of #715); without facts, or with an error, the
+// turn is unknown. The blockers come last: they are read only where they can turn "a person" into "no person"
+// (TD-1 of #744).
+func whoseTurn(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State, facts Facts) (Answer, error) {
+	a, err := unblockedTurn(ctx, is, w, st, facts)
+	if err != nil || a.Turn != TurnPerson || !blockersSettle(is.Open, is.Labels, w, st) {
+		return a, err
 	}
 	if facts == nil {
-		return TurnUnknown, "the agents are not loaded", nil
+		return Answer{Reason: "the agents are not loaded"}, nil
 	}
 	open, err := facts.OpenBlockers(ctx, is.Number)
 	switch {
 	case err != nil:
-		return TurnUnknown, "", fmt.Errorf("whether an open issue blocks the ticket: %w", err)
+		return Answer{}, fmt.Errorf("whether an open issue blocks the ticket: %w", err)
 	case len(open) > 0:
-		return TurnOther, "open issues block it: " + Refs(open), nil
+		return Answer{Turn: TurnOther, Reason: "open issues block it: " + Refs(open)}, nil
 	}
-	return turn, reason, nil
+	return a, nil
 }
 
 // unblockedTurn is whoseTurn without regard to the ticket's blockers.
-func unblockedTurn(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State, facts Facts) (turn Turn, reason string, err error) {
+func unblockedTurn(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State, facts Facts) (Answer, error) {
 	switch standingOf(is.Open, is.Labels, w, st) {
 	case standClosed:
-		return TurnOther, "the ticket is closed", nil
+		return Answer{Turn: TurnOther, Reason: "the ticket is closed"}, nil
 	case standAsked, standRunning:
 		turn, label := labelTurn(is.Labels)
-		return turn, "the ticket has " + label, nil
+		return Answer{Turn: turn, Reason: "the ticket has " + label}, nil
 	case standFinished:
-		return TurnOther, fmt.Sprintf("the ticket is in %s", st.Column), nil
+		return Answer{Turn: TurnOther, Reason: fmt.Sprintf("the ticket is in %s", st.Column)}, nil
 	case standSplit:
-		return TurnOther, "the ticket waits for its parts", nil
+		return Answer{Turn: TurnOther, Reason: "the ticket waits for its parts"}, nil
 	case standGate:
-		return TurnPerson, fmt.Sprintf("a person decides in %s", st.Column), nil
+		return Answer{Turn: TurnPerson, Reason: fmt.Sprintf("a person decides in %s", st.Column)}, nil
 	case standQueue:
-		return TurnOther, fmt.Sprintf("%s is a queue", st.Column), nil
+		return Answer{Turn: TurnOther, Reason: fmt.Sprintf("%s is a queue", st.Column)}, nil
 	case standAgent, standReview:
 	}
 	if facts == nil {
-		return TurnUnknown, "the agents are not loaded", nil
+		return Answer{Reason: "the agents are not loaded"}, nil
 	}
 	due, starts, err := facts.AgentDue(ctx, is, w, st)
-	switch {
-	case err != nil:
-		return TurnUnknown, "", fmt.Errorf("whether the %s agent is due: %w", st.OnEnter.Agent, err)
-	case due && starts:
-		return TurnOther, fmt.Sprintf("the %s agent is due", st.OnEnter.Agent), nil
-	case due: // whether or not a pull request is open (EC-15 of #715)
-		return TurnPerson, fmt.Sprintf("the %s agent is due, but no job will start it", st.OnEnter.Agent), nil
-	case !ReviewsWork(w, st):
-		return TurnPerson, fmt.Sprintf("no %s run is due in %s", st.OnEnter.Agent, st.Column), nil
-	}
-	pr, ok, err := facts.OpenPull(ctx, is.Number)
 	if err != nil {
-		return TurnUnknown, "", fmt.Errorf("whether the ticket has an open pull request: %w", err)
+		return Answer{}, fmt.Errorf("whether the %s agent is due: %w", st.OnEnter.Agent, err)
 	}
-	if !ok {
-		return TurnPerson, fmt.Sprintf("no pull request to review in %s", st.Column), nil
+	a := Answer{Turn: TurnPerson, Reason: fmt.Sprintf("no %s run is due in %s", st.OnEnter.Agent, st.Column)}
+	switch {
+	case due && starts:
+		a = Answer{Turn: TurnOther, Reason: fmt.Sprintf("the %s agent is due", st.OnEnter.Agent)}
+	case due: // whether or not a pull request is open (EC-15 of #715)
+		a.Reason = fmt.Sprintf("the %s agent is due, but no job will start it", st.OnEnter.Agent)
 	}
-	return reviewTurn(ctx, is, pr, facts)
+	if !ReviewsWork(w, st) {
+		return a, nil
+	}
+	seen := Seen{Due: due, Starts: starts}
+	if !due {
+		if a, err = restTurn(ctx, is, st, facts, &seen); err != nil && !errors.Is(err, ErrUnsettled) {
+			a.Unread = err
+			return a, err
+		}
+	}
+	seen.Turn = a.Turn
+	a.Hold, a.Unread = chooseHold(facts.Holds(ctx, is, seen), a.Turn)
+	return a, err
 }
 
-// reviewTurn is the last line of the rule: whose turn it is on a ticket that rests in review with the open
-// pull request pr (TD-7 of #715).
-func reviewTurn(ctx context.Context, is forge.Issue, pr forge.PullRequest, facts Facts) (turn Turn, reason string, err error) {
-	step, err := facts.EngineStep(ctx, is, pr)
+// chooseHold is the hold the step names: on a person's turn, the first that a person must lift, else the
+// first that is waited for; without one of these, the first of all (TD-2 of #810).
+func chooseHold(holds iter.Seq2[Hold, error], turn Turn) (*Hold, error) {
+	var first *Hold
+	for h, err := range holds {
+		if err != nil {
+			return nil, fmt.Errorf("what holds the ticket: %w", err)
+		}
+		if h.Waits != (turn == TurnPerson) {
+			return &h, nil
+		}
+		if first == nil {
+			first = &h
+		}
+	}
+	return first, nil
+}
+
+// restTurn is the last line of the rule: whose turn it is on a ticket that rests in review (TD-7 of #715). It
+// keeps in seen what it read.
+func restTurn(ctx context.Context, is forge.Issue, st workflow.State, facts Facts, seen *Seen) (Answer, error) {
+	pr, ok, err := facts.OpenPull(ctx, is.Number)
+	if err != nil {
+		return Answer{}, fmt.Errorf("whether the ticket has an open pull request: %w", err)
+	}
+	if !ok {
+		return Answer{Turn: TurnPerson, Reason: fmt.Sprintf("no pull request to review in %s", st.Column)}, nil
+	}
+	seen.Pull = &pr
+	seen.Step, err = facts.EngineStep(ctx, is, pr)
 	switch {
 	case err != nil:
-		return TurnUnknown, "", fmt.Errorf("whether a step of the engine is due: %w", err)
-	case step != "":
-		return TurnOther, step + " is due", nil
+		return Answer{}, fmt.Errorf("whether a step of the engine is due: %w", err)
+	case seen.Step != "":
+		return Answer{Turn: TurnOther, Reason: seen.Step + " is due"}, nil
 	}
 	waits, err := facts.PullWaits(ctx, is.Number, pr)
 	switch {
 	case err != nil:
-		return TurnUnknown, "", fmt.Errorf("what waits on pull request #%d: %w", pr.Number, err)
+		return Answer{}, fmt.Errorf("what waits on pull request #%d: %w", pr.Number, err)
 	case waits != "":
-		return TurnPerson, waits + " waits for a person", nil
+		return Answer{Turn: TurnPerson, Reason: waits + " waits for a person"}, nil
 	}
 	ci, err := facts.PullCI(ctx, pr)
 	switch {
 	case err != nil:
-		return TurnUnknown, "", fmt.Errorf("CI of pull request #%d: %w", pr.Number, err)
+		return Answer{}, fmt.Errorf("CI of pull request #%d: %w", pr.Number, err)
 	case ci == CIOver:
-		return TurnPerson, "no CI runs on the pull request any more", nil
+		return Answer{Turn: TurnPerson, Reason: "no CI runs on the pull request any more"}, nil
 	case ci == CIRunning:
-		return TurnOther, "CI runs on the pull request", nil
+		return Answer{Turn: TurnOther, Reason: "CI runs on the pull request"}, nil
 	}
 	conflict, err := facts.PullConflicts(ctx, is.Number, pr)
 	switch {
 	case err != nil:
-		return TurnUnknown, "", fmt.Errorf("whether pull request #%d conflicts: %w", pr.Number, err)
+		return Answer{}, fmt.Errorf("whether pull request #%d conflicts: %w", pr.Number, err)
 	case conflict:
-		return TurnPerson, "the pull request conflicts with its base, and no CI run started", nil
+		return Answer{Turn: TurnPerson, Reason: "the pull request conflicts with its base, and no CI run started"}, nil
 	}
-	return TurnOther, "CI has not started on the pull request yet", nil
+	return Answer{Turn: TurnOther, Reason: "CI has not started on the pull request yet"}, nil
 }

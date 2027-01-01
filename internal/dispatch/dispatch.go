@@ -138,13 +138,21 @@ type Service struct {
 	// kept apart from T, so that nothing else can merge; only cmd/harness sets it, and without it nothing
 	// merges.
 	Merges forge.Merges
+	// Reruns starts a CI that was cancelled or lost its runner again under `auto` (StartCIReruns, #822, #823).
+	// It is kept apart from T, so that no agent job can ask for a rerun: only the reconcile's wiring in
+	// cmd/harness sets it. It also tells the facts that the job is the reconcile, where a kill switch that is not
+	// known holds the rerun (planRerun).
+	Reruns forge.Reruns
 	// Copy gets a working copy of its own, apart from the agents' checkout, for MergeReady: to read what
 	// an approval covers, and to merge the parent branch into the other parts.
 	Copy OpenCopy
 	// Paused is the global kill switch (the HARNESS_PAUSED Actions variable, set on the repository
 	// or its organisation): no agent starts, and commands other than `/ai stop` are declined.
 	Paused bool
-	Log    *slog.Logger
+	// KillSwitch is what this job knows of the same variable, for the expected next step of a ticket, which
+	// names it only when it is on (holds.go). It holds nothing by itself.
+	KillSwitch KillSwitch
+	Log        *slog.Logger
 	// TempDir is where a run writes the full texts of its tasks' cut parts (#466), or /tmp when it lies
 	// inside Dir; the system's temporary directory when empty.
 	TempDir string
@@ -219,6 +227,9 @@ type Service struct {
 	retried map[int64]bool
 	// changedTickets holds the tickets whose state, ai/* label or block this job wrote (SettleTickets).
 	changedTickets map[int64]bool
+	// answers holds the answer on who acts next of the last sync of each ticket, for the block of the comment
+	// that follows it (NextActions.Answers). A change of the ticket takes its answer out.
+	answers map[int64]nextactions.Answer
 	// holds are the tickets whose ai/working this job's run set. released holds those it took the label off
 	// where no job starts for that, and heldCommands those with a deferred command due: RunOpened starts what
 	// they held (release). heldLogged are the held runs logged so far (logHeld).
@@ -229,6 +240,10 @@ type Service struct {
 	// trials holds whether each trial merge of this job conflicted, by the pull request and the tip of its
 	// base (autoTrigger.record).
 	trials map[string]bool
+	// ciJudged is what the logs that this job read said of the failed CI of a ticket, and ciUnread the tickets
+	// whose CI StartCIReruns could not read: no fix round starts there before the next reconcile (#823).
+	ciJudged map[int64]ciJudged
+	ciUnread map[int64]bool
 }
 
 // errAskBudget declines `--budget` on `/ai ask`: answers never stop at the ticket budget.

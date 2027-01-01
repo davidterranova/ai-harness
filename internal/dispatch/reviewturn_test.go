@@ -351,6 +351,14 @@ func TestNeedsYouOnAConflictWithTheTrunk(t *testing.T) {
 				discards := fake.discards
 				lastSteps(t, e.svc, fake.open)
 				wantNeedsYou(t, e.mem, 5, tt.want, "after the reconcile")
+				switch {
+				case tt.want && kind == "a ticket": // a part of #4, which records no parent branch: the row above the conflict
+					wantStep(t, e.mem, 5, false, condNoParent, "(#4)")
+				case tt.clean:
+					wantStep(t, e.mem, 5, false, "Merge the pull request.")
+				default:
+					wantStep(t, e.mem, 5, !tt.want, "he pull request conflicts with its base")
+				}
 				if fake.discards != discards {
 					t.Error("the last step made a trial merge of its own: want the result of the step before it")
 				}
@@ -399,8 +407,8 @@ func TestNeedsYouWhereTheMergeOfAPartIsDue(t *testing.T) {
 			tt.arrange(e)
 			lastSteps(t, e.svc, e.copy.open)
 			wantNeedsYou(t, e.mem, 6, tt.want, "before the step\n"+e.logs.String())
-			// FR-15: with the label, the block says to merge, though the engine is the one who merges.
-			if body := mustIssue(t, e.mem, 6).Body; tt.want && !strings.Contains(body, "- Merge the pull request.") {
+			// FR-9 of #821: the block never says to merge what the engine merges; it names what holds it.
+			if body := mustIssue(t, e.mem, 6).Body; strings.Contains(body, "- Merge the pull request.") != (name == "standard") {
 				t.Errorf("block:\n%s", body)
 			}
 			e.check(6)

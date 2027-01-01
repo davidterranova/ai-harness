@@ -263,18 +263,23 @@ func (s *Service) grantedCap(ticket int64, n int) int {
 // neutralise breaks the engine's markers that count, the usage record, the review count, the stop at
 // the cap, the deferral, the refusal, the CI handoff's applied and dismissed markers, the opt-in
 // suites' records (optin.MarkerRe), the head and CI-fix records (#557), the marks of the comments on a
-// part's merge (#695), the record and the statement of unfinished work (#724), and the record of a
-// partial merge (#814), in text an agent or a person wrote, before the engine posts it. It keeps the text
-// readable: "ai-harness:usage" becomes "ai-harness: usage".
+// part's merge (#695), the record and the statement of unfinished work (#724), the line that keeps when
+// a hold began (#821) and the mark of its alert (#824), and the record of a partial merge (#814), in text
+// an agent or a person wrote, before the engine posts it. It keeps the text readable: "ai-harness:usage"
+// becomes "ai-harness: usage".
 func neutralise(text string) string {
 	text = usage.Neutralise(text)
-	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused, anyCIMark, optin.MarkerRe, anyHeadOrCIFix, anyMergeMark, anyUnfinished, anyPartialMerge} {
+	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused, anyCIMark, optin.MarkerRe, anyHeadOrCIFix, anyCIRerun, anyMergeMark, anyUnfinished, anyHold, anyPartialMerge} {
 		text = re.ReplaceAllStringFunc(text, func(m string) string {
 			return m[:len("ai-harness:")] + " " + m[len("ai-harness:"):]
 		})
 	}
 	return text
 }
+
+// anyHold finds the lines of the block that keep when a hold began (nextactions.Answer.Dated) and what the logs of
+// a failed CI said (nextactions.CIJudgement), and the mark of a hold's alert (heldFmt), which only the engine writes.
+var anyHold = regexp.MustCompile(`(?i)ai-harness:(?:(?:hold|held)\b|ci-judged)`)
 
 // anyDeferral finds the deferral markers, which only the engine writes.
 var anyDeferral = regexp.MustCompile(`(?i)ai-harness:deferred`)

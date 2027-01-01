@@ -306,3 +306,46 @@ func TestActiveRuns(t *testing.T) {
 		})
 	}
 }
+
+// AC-19 of #822: the request of a rerun, and what each answer of Gitea means.
+func TestRerunRun(t *testing.T) {
+	tests := map[string]struct {
+		status  int
+		body    string
+		want    error
+		refused string
+		passing bool
+	}{
+		"accepted":                       {status: http.StatusCreated, body: `{"id":7}`},
+		"accepted, no body":              {status: http.StatusNoContent},
+		"an unknown run, or no such API": {status: http.StatusNotFound, body: `{"message":"not found"}`, want: forge.ErrNotFound},
+		"the token lacks the scope":      {status: http.StatusForbidden, body: `{"message":"token does not have at least one of required scope(s)"}`, want: forge.ErrForbidden},
+		"the run has not ended":          {status: http.StatusBadRequest, body: `{"message":"this workflow run is not done"}`, refused: "this workflow run is not done"},
+		"a refusal with no message":      {status: http.StatusConflict, refused: "HTTP 409"},
+		"a platform error":               {status: http.StatusBadGateway, body: "bad gateway", passing: true},
+		"a rate limit":                   {status: http.StatusTooManyRequests, passing: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			c, requests := fakeActions(t, map[string]func(http.ResponseWriter){"POST /actions/runs/7/rerun": answer(tt.status, tt.body)})
+			err := c.RerunRun(context.Background(), 7)
+			var refused *forge.RerunRefusedError
+			isRefusal := errors.As(err, &refused)
+			switch {
+			case tt.passing:
+				if err == nil || isRefusal || errors.Is(err, forge.ErrForbidden) || errors.Is(err, forge.ErrNotFound) {
+					t.Errorf("err = %v, want a passing cause", err)
+				}
+			case tt.refused != "":
+				if !isRefusal || refused.Reason != tt.refused {
+					t.Errorf("err = %v, want a refusal: %s", err, tt.refused)
+				}
+			case isRefusal || !errors.Is(err, tt.want):
+				t.Errorf("err = %v, want %v", err, tt.want)
+			}
+			if want := []string{"POST /actions/runs/7/rerun"}; !reflect.DeepEqual(*requests, want) {
+				t.Errorf("requests = %q, want %q", *requests, want)
+			}
+		})
+	}
+}

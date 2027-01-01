@@ -3,7 +3,8 @@
 // ticket's description and of the pull requests it opened for the ticket (pulls.go), and appends it to
 // the comments it posts when a run ends or a command changes the ticket. It is built only from the
 // ticket's workflow version, the newest version it can move to, its state and its labels, so it stays
-// right for every workflow version.
+// right for every workflow version. In review, its expected step also names what holds the ticket, from the
+// answer on who acts next (hold.go).
 //
 // The package also places, carries and strips the cost section the engine keeps directly above the
 // block in a ticket's description (cost.go); the dispatch package computes its content.
@@ -67,6 +68,10 @@ type Ticket struct {
 	Open bool
 	// Labels are the ticket's labels; only the ai/* ones are read.
 	Labels []string
+	// Answer is what the rule on who acts next says of the ticket (NeedsYou.Settle), its hold dated
+	// (Answer.Dated). The step of a ticket in review with no ai/* label comes from it; nil, before a sync has
+	// one, says to wait.
+	Answer *Answer
 	// Plans tells whether an agent refines or designs tickets, which is what `/ai approve` and the
 	// feedback `/ai fix` work on. Nil means no agent does.
 	Plans func(agent string) bool

@@ -2,6 +2,7 @@ package gitea
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -170,6 +171,30 @@ func (c *Client) RunJobs(ctx context.Context, runID int64) ([]forge.Job, error) 
 		}
 	}
 	return jobs, nil
+}
+
+// RerunRun starts every job of a completed run again: POST /repos/{owner}/{repo}/actions/runs/{id}/rerun. A
+// Gitea without this operation answers 404, as for an unknown run. Its 403 is always a missing right: of the
+// user on the repository, or of the token's scope.
+func (c *Client) RerunRun(ctx context.Context, runID int64) error {
+	err := c.do(ctx, http.MethodPost, c.repoPath("/actions/runs/%d/rerun", runID), nil, nil)
+	if err == nil {
+		return nil
+	}
+	var api *APIError
+	if errors.As(err, &api) && rerunRefused(api) {
+		err = &forge.RerunRefusedError{Reason: mergeReason(api)}
+	}
+	return fmt.Errorf("rerun run %d: %w", runID, err)
+}
+
+// rerunRefused tells a refusal of this run from a missing right, an unknown run and a passing cause.
+func rerunRefused(e *APIError) bool {
+	switch e.Status {
+	case http.StatusForbidden, http.StatusNotFound, http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return false
+	}
+	return e.Status >= 400 && e.Status < 500
 }
 
 // JobLog reads a job's log, plain text: GET /repos/{owner}/{repo}/actions/jobs/{id}/logs. A log over

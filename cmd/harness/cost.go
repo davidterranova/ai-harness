@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
@@ -80,18 +81,31 @@ func turnFacts(client forge.Forge, cat workflow.Catalog, proj project.Config, ag
 	svc := &dispatch.Service{
 		T: client, Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
 		AllowedUsers: allowedUsers(getenv), LabelJobs: startsLabelJobs(client.Kind()),
-		States: &dispatch.StateRunner{Catalog: cat, Project: proj},
+		States:     &dispatch.StateRunner{Catalog: cat, Project: proj},
+		KillSwitch: killSwitch(getenv),
 	}
 	return svc.TurnFacts(starts)
 }
 
-// reconcileNeedsYou is the last step of the reconcile: it brings the label needs/you up to date on every
-// ticket. Only here is a conflict confirmed by a trial merge for the label, in the working copy of open.
-// engine is the one that ran the steps before, whose trial merges are used again; it is nil when the
-// agents are not loaded.
-func reconcileNeedsYou(ctx context.Context, client dispatch.Forge, next dispatch.NextActions, engine *dispatch.Service, open dispatch.OpenCopy) {
+// killSwitch is what this job knows of HARNESS_PAUSED. Empty is not known: the agents job gets an empty value
+// for a variable that is not set, and a job whose workflow does not pass it gets none.
+func killSwitch(getenv func(string) string) dispatch.KillSwitch {
+	switch paused := getenv("HARNESS_PAUSED"); {
+	case strings.TrimSpace(paused) == "":
+		return dispatch.KillSwitchUnknown
+	case isTrue(paused):
+		return dispatch.KillSwitchOn
+	}
+	return dispatch.KillSwitchOff
+}
+
+// reconcileNeedsYou comes once no step of the reconcile can change a ticket any more: it brings the label
+// needs/you up to date on every ticket, and returns what holds each ticket in review. Only here is a conflict
+// confirmed by a trial merge for the label, in the working copy of open. engine is the one that ran the steps
+// before, whose trial merges are used again; it is nil when the agents are not loaded.
+func reconcileNeedsYou(ctx context.Context, client dispatch.Forge, next dispatch.NextActions, engine *dispatch.Service, open dispatch.OpenCopy) map[int64]nextactions.Hold {
 	if engine != nil {
 		next.Facts = engine.ReconcileFacts(open)
 	}
-	next.SettleAllNeedsYou(ctx, client)
+	return next.SettleAllNeedsYou(ctx, client)
 }

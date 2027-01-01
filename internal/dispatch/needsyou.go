@@ -15,8 +15,9 @@ import (
 // The label needs/you (#715): the facts its rule asks for, and the places that bring it up to date. The
 // rule and the label's one writer are in internal/nextactions.
 
-// turnFacts answers the rule with the checks the engine acts on (TD-3 of #715). It ignores
-// HARNESS_PAUSED: the label means the same with the kill switch on.
+// turnFacts answers the rule with the checks the engine acts on (TD-3 of #715). Whose turn it is ignores
+// HARNESS_PAUSED: the label means the same with the kill switch on. Only what holds a ticket names it
+// (Service.KillSwitch).
 type turnFacts struct {
 	s *Service
 	// starts tells whether a job will start an agent that is due (TD-4 of #715).
@@ -65,17 +66,20 @@ func (n NextActions) needsYou(t forge.Labels) nextactions.NeedsYou {
 	return nextactions.NeedsYou{T: t, Facts: n.Facts, Log: n.log()}
 }
 
-// SettleNeedsYou brings the label needs/you of a ticket up to date. An issue that is no ticket keeps
-// its labels. A problem is logged and never fails the caller.
-func (n NextActions) SettleNeedsYou(ctx context.Context, t Forge, number int64) {
+// SettleNeedsYou brings the label needs/you of a ticket up to date, and returns the answer it used. An issue
+// that is no ticket keeps its labels, and has no answer; one that cannot be read has an unread answer (EC-1 of
+// #821). A problem is logged and never fails the caller.
+func (n NextActions) SettleNeedsYou(ctx context.Context, t Forge, number int64) *nextactions.Answer {
 	is, err := t.GetIssue(ctx, number)
 	if err != nil {
 		n.log().Warn("cannot read the ticket for the label", "issue", number, "label", nextactions.LabelNeedsYou, "error", err)
-		return
+		return &nextactions.Answer{Unread: fmt.Errorf("get issue #%d: %w", number, err)}
 	}
-	if w, st, ok := stateOf(n.Catalog, is); ok {
-		n.needsYou(t).Settle(ctx, is, w, st)
+	w, st, ok := stateOf(n.Catalog, is)
+	if !ok {
+		return nil
 	}
+	return n.needsYou(t).Settle(ctx, is, w, st)
 }
 
 // refreshWrong brings the label of ticket is up to date when it looks wrong, and with it the block, which
@@ -87,8 +91,11 @@ func (n NextActions) refreshWrong(ctx context.Context, t Forge, is forge.Issue) 
 }
 
 // SettleAllNeedsYou brings the label up to date on the open tickets, and on the closed ones that still
-// carry it: the last step of the reconcile, after every step that can change a ticket.
-func (n NextActions) SettleAllNeedsYou(ctx context.Context, t Forge) {
+// carry it: the step of the reconcile after every one that can change a ticket. A ticket in review with
+// no ai/* label is synced even when its label is right, since what holds it may have changed (FR-10 of #821). It
+// returns what holds each ticket it synced, dated as its block says, for AlertHeld.
+func (n NextActions) SettleAllNeedsYou(ctx context.Context, t Forge) map[int64]nextactions.Hold {
+	n.Answers = map[int64]nextactions.Answer{} // those of this pass only
 	for _, f := range []forge.ListFilter{{Open: true}, {Label: nextactions.LabelNeedsYou}} {
 		issues, err := t.ListIssues(ctx, f)
 		if err != nil {
@@ -96,9 +103,20 @@ func (n NextActions) SettleAllNeedsYou(ctx context.Context, t Forge) {
 			continue
 		}
 		for _, is := range issues {
+			if w, st, ok := stateOf(n.Catalog, is); ok && nextactions.RestsInReview(is, w, st) {
+				n.Sync(ctx, t, is.Number)
+				continue
+			}
 			n.refreshWrong(ctx, t, is)
 		}
 	}
+	held := map[int64]nextactions.Hold{}
+	for number, a := range n.Answers {
+		if a.Hold != nil {
+			held[number] = *a.Hold
+		}
+	}
+	return held
 }
 
 // SyncBlockedBy brings the label and the block up to date on the open tickets that the closed issue number
@@ -143,6 +161,7 @@ func (s *Service) changed(ticket int64) {
 		s.changedTickets = map[int64]bool{}
 	}
 	s.changedTickets[ticket] = true
+	delete(s.answers, ticket)
 }
 
 // SettleTickets is the last step of an agents job: it brings needs/you up to date on the given ticket (0

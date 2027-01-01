@@ -68,7 +68,7 @@ The diagram leaves out `/ai back` (from Reproduce to Triage, and from Fix to Con
 
 ### The label needs/you
 
-`needs/you` marks the open tickets that stand still until a person acts. To list them, filter the issues or the board on the label: `label:needs/you` in GitHub's search, the **Label** menu on Gitea. The ticket's block says what to do ([Next possible actions](tickets.md#next-possible-actions)).
+`needs/you` marks the open tickets that stand still until a person acts. To list them, filter the issues or the board on the label: `label:needs/you` in GitHub's search, the **Label** menu on Gitea. The ticket's block says what to do ([Next possible actions](tickets.md#next-possible-actions)). In review, the label and the block come from the same answer, and the block names what holds the ticket, since when, and your action ([What holds a ticket in review](tickets.md#what-holds-a-ticket-in-review)).
 
 **It is set** on a ticket:
 
@@ -87,15 +87,17 @@ The diagram leaves out `/ai back` (from Reproduce to Triage, and from Fix to Con
 - while an agent works, waits for a runner or for the usage limit, or is about to start;
 - before the work starts (Refinement, UX, Architecture and Todo; Reproduce and Confirm for a bug), while an open issue blocks it, since the ticket cannot start until then. Three labels keep `needs/you` on such a ticket, because you can act on them at once: `ai/needs-input`, `ai/failed` and `ai/paused`. When the last blocker closes, `needs/you` comes back if the next step is yours. You can still `/ai approve` a blocked ticket early. Once the work has started, a blocker does not count;
 - in review while CI runs, with no CI patch or opt-in suite waiting;
-- in review under [`auto`](involvement-level.md#involvement-level), while the engine's own next step is due: a CI fix round, the resolution of a conflict, an update from the parent branch, or the merge of a part. When something only you can lift holds that step (the budget, two fix rounds in a row, your own commits on the head, a request for changes, a merge the platform refused), the label follows the rules above;
+- in review under [`auto`](involvement-level.md#involvement-level), while the engine's own next step is due: a CI fix round, [the rerun of a CI that was cancelled](review.md#when-ci-was-cancelled) or lost its runner until its result shows, the resolution of a conflict, an update from the parent branch, or the merge of a part. When something only you can lift holds that step (the budget, two fix rounds in a row, your own commits on the head, a request for changes, a merge the platform refused), the label follows the rules above;
 - with `harness/ignore`: the harness leaves its labels alone.
 
 **It can be up to 15 minutes late.** A new conflict and your own push start no job of the harness: the label follows at the next reconcile, which the schedule runs every 15 minutes. So does the end of CI, unless the repository names its CI workflows in [`ci_workflows`](configuration.md#ci-workflows) ([how to set it](../onboarding.md#reconcile-when-ci-ends)): the end of CI then starts a reconcile, and the label follows within about 2 minutes when a runner is free and no reconcile is already running. The close of a blocker updates the tickets it blocks in its own job, but these changes also wait for the reconcile: a dependency added or removed, a blocker reopened and, on GitHub, a blocker that the engine itself closed, such as a part merged into its parent branch. When the harness cannot read what it needs, such as the CI on GitHub without the App's **Actions** permission ([Tokens and secrets on GitHub](../onboarding.md#tokens-and-secrets-on-github)), or the platform has not computed yet whether the pull request merges, the label stays as it is and the next sync tries again. The exception is a part whose comment says that this permission is missing: it gets the label. A pull request from a fork keeps it as it is too, unless a CI patch waits.
 
-**A ready part can stay without it.** Under `auto`, a part that is ready to merge can stay in review, neither merged nor labelled, in two cases:
+**A ready part can stay without it.** Under `auto`, a part that is ready to merge can stay in review, neither merged nor labelled, in two cases. The expected next step of the ticket names the cause, except where noted:
 
 - the platform keeps reporting a conflict that the engine's trial merge does not find, for example when Gitea's own conflict check failed: the label stays as it is. A push to the part's branch makes the platform check again;
-- the reconcile merges no part, because its workflow does not pass `HARNESS_PAUSED` or the variable pauses the harness (the kill switch in the reconcile, in [The merge of parts](involvement-level.md#the-merge-of-parts)): the label ignores the variable, so the merge still counts as the engine's next step.
+- the reconcile merges no part, because the variable `HARNESS_PAUSED` pauses the harness, or because its workflow does not pass the variable (the kill switch in the reconcile, in [The merge of parts](involvement-level.md#the-merge-of-parts)): the label ignores the variable, so the merge still counts as the engine's next step. A job that does not get the variable cannot name it: the step then says that the merge is due, and the log of the reconcile says why there is none.
+
+**The label notifies nobody.** Under [`auto`](involvement-level.md#involvement-level), when the same thing has held a ticket in review for more than one hour on the same head, the ticket also gets one comment, which does, with the cause and what to do. It comes for a CI that does not end too, though the ticket then has no `needs/you`. The paragraph "The alert on a ticket that stands still" of that section says when it comes and when it does not.
 
 **Do not set it by hand.** A label you add or remove is put right at the next sync, with no comment.
 

@@ -653,7 +653,8 @@ type Job struct {
 	// job has completed.
 	Status, Conclusion string
 	// URL links the job on the platform; empty when the platform gives no job link.
-	URL                string
+	URL string
+	// Started is zero for a job that ended before a runner took it.
 	Started, Completed time.Time
 	Steps              []Step
 }
@@ -717,6 +718,19 @@ type CI interface {
 	// JobLog returns the job's log as the platform gives it, with its per-line timestamps and its
 	// secret masking, cut to its last JobLogLimit bytes.
 	JobLog(ctx context.Context, jobID int64) (string, error)
+}
+
+// Reruns starts Actions runs again. It is a role of its own, so that holding CI or Runs gives no right to
+// start one: dispatch.Forge does not include it.
+type Reruns interface {
+	// RerunRun starts every job of a completed run again. It returns nil when the platform accepted; the run
+	// may read as it did before for a moment. Otherwise nothing was started, and the error is one of these:
+	//   - ErrNotFound: there is no such run, or the platform has no such operation;
+	//   - ErrForbidden: the account lacks the right to rerun;
+	//   - a *RerunRefusedError: the platform refuses for another cause, such as a run that has not ended.
+	// Any other error is a passing cause (network, rate limit, platform error), after which the run may have
+	// started.
+	RerunRun(ctx context.Context, runID int64) error
 }
 
 // ReadTail reads r to its end and returns its last limit bytes at most, never holding much more
@@ -801,6 +815,7 @@ type Forge interface {
 	Branches
 	Runs
 	CI
+	Reruns
 	// Boards returns the repository's boards, and false when the platform has none the harness
 	// can use.
 	Boards() (Boards, bool)

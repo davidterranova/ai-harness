@@ -29,17 +29,20 @@ type NeedsYou struct {
 	Log   *slog.Logger
 }
 
-// Settle brings the label of ticket is, just read, in line with the rule. It writes only a difference.
-func (n NeedsYou) Settle(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State) {
-	if turn, reason, ok := n.decide(ctx, is, w, st); ok {
-		n.write(ctx, is, turn, reason)
+// Settle brings the label of ticket is, just read, in line with the rule. It writes only a difference. It
+// returns the answer it used, which the block is built from, or nil for an issue the harness leaves alone.
+func (n NeedsYou) Settle(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State) *Answer {
+	a, ok := n.decide(ctx, is, w, st)
+	if ok {
+		n.write(ctx, is, a.Turn, a.Reason)
 	}
+	return a
 }
 
 // Wrong tells whether Settle would write the label of ticket is.
 func (n NeedsYou) Wrong(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State) bool {
-	turn, _, ok := n.decide(ctx, is, w, st)
-	return ok && is.HasLabel(LabelNeedsYou) != (turn == TurnPerson)
+	a, ok := n.decide(ctx, is, w, st)
+	return ok && is.HasLabel(LabelNeedsYou) != (a.Turn == TurnPerson)
 }
 
 // SettleByLabel is Settle for ticket is just after it got an ai/* label, which must be in is.Labels: it
@@ -54,16 +57,19 @@ func (n NeedsYou) SettleByLabel(ctx context.Context, is forge.Issue) {
 func untouched(is forge.Issue) bool { return is.IsPull || is.HasLabel(ignoreLabel) }
 
 // decide is the answer of the rule; ok is false when the label must stay as it is.
-func (n NeedsYou) decide(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State) (turn Turn, reason string, ok bool) {
+func (n NeedsYou) decide(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State) (a *Answer, ok bool) {
 	if untouched(is) {
-		return TurnUnknown, "", false
+		return nil, false
 	}
-	turn, reason, err := whoseTurn(ctx, is, w, st, n.Facts)
+	got, err := whoseTurn(ctx, is, w, st, n.Facts)
 	if err != nil {
 		n.Log.Warn("cannot tell whether the ticket needs a person: the label stays as it is", "issue", is.Number, "label", LabelNeedsYou, "error", err)
-		return turn, reason, false
+		return &got, false
 	}
-	return turn, reason, turn != TurnUnknown
+	if got.Unread != nil {
+		n.Log.Warn("cannot tell what holds the ticket: its next step names nothing", "issue", is.Number, "error", got.Unread)
+	}
+	return &got, got.Turn != TurnUnknown
 }
 
 // write adds or removes the label when is.Labels differ from the turn.

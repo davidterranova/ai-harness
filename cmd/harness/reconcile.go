@@ -35,7 +35,8 @@ func (e engines) engine(bot string) *dispatch.Service {
 	return &dispatch.Service{
 		T: e.client, Merges: e.client, Agents: e.agents, Bot: bot, Log: e.log, Repo: e.client.Repo(),
 		AllowedUsers: allowedUsers(e.getenv), LabelJobs: startsLabelJobs(e.client.Kind()),
-		States: &dispatch.StateRunner{Catalog: e.cat, Project: e.proj},
+		States:     &dispatch.StateRunner{Catalog: e.cat, Project: e.proj},
+		KillSwitch: killSwitch(e.getenv),
 	}
 }
 
@@ -73,6 +74,7 @@ func (e engines) forReconcile(bot string, ensure func(ctx context.Context, name 
 	engine = e.engine(bot)
 	if engine != nil {
 		engine.NoAgentsJob = true
+		engine.Reruns = e.client // no other job may ask for a rerun (NFR-2 of #822)
 	}
 	return engine, queueService(engine, e.getenv("HARNESS_PAUSED"), ensure, e.log)
 }
@@ -91,7 +93,7 @@ type reconciler struct {
 	stdout     io.Writer
 }
 
-// run runs every pass of the reconcile, the label needs/you last.
+// run runs every pass of the reconcile, the label needs/you and the alerts last.
 func (r reconciler) run(ctx context.Context) error {
 	bot, err := r.client.Login(ctx)
 	if err != nil {
@@ -153,11 +155,20 @@ func (r reconciler) run(ctx context.Context) error {
 	if err := reconcileParts(ctx, r.partsDone, engine, r.getenv("HARNESS_PAUSED"), r.log); err != nil {
 		partErrs = append(partErrs, err)
 	}
-	// Under `auto`, a failed CI on a head the engine pushed, or on one that only merges the base on top
-	// of it, starts a fix round (#557, #658). The working copy is cloned for the second kind only.
+	// Under `auto`, a CI that was cancelled, or whose logs show that it lost its runner (#823), is rerun, once
+	// for each head (#822). Then a CI that failed for another reason on a head the
+	// engine pushed, or on one that only merges the base on top of it, starts a fix round (#557, #658). The
+	// working copy is cloned for the second kind only.
 	if engine == nil {
-		r.log.Warn("CI fix rounds skipped: the agents are not loaded, so no budget can be read", "error", r.agentsErr)
+		r.log.Warn("CI reruns and fix rounds skipped: the agents are not loaded, so no budget can be read", "error", r.agentsErr)
 	} else {
+		rerun, err := engine.StartCIReruns(ctx)
+		if err != nil {
+			partErrs = append(partErrs, fmt.Errorf("CI reruns: %w", err))
+		}
+		if _, err := fmt.Fprintf(r.stdout, "reran %d CI run(s)\n", rerun); err != nil {
+			return err
+		}
 		started, err := engine.StartCIFixes(ctx, sharedCopy)
 		if err != nil {
 			partErrs = append(partErrs, fmt.Errorf("CI fix rounds: %w", err))
@@ -171,8 +182,14 @@ func (r reconciler) run(ctx context.Context) error {
 			partErrs = append(partErrs, fmt.Errorf("conflicts with the trunk: %w", err))
 		}
 	}
-	// Last, once no step can change a ticket any more; a failure is only logged.
-	reconcileNeedsYou(ctx, r.client, *r.next, engine, sharedCopy)
+	// Once no step can change a ticket any more; a failure is only logged.
+	held := reconcileNeedsYou(ctx, r.client, *r.next, engine, sharedCopy)
+	// Last, from the holds the blocks now name: one alert for each that lasts (#824).
+	if engine != nil {
+		if err := engine.AlertHeld(ctx, held); err != nil {
+			partErrs = append(partErrs, fmt.Errorf("alerts: %w", err))
+		}
+	}
 	if err := errors.Join(partErrs...); err != nil {
 		return err
 	}

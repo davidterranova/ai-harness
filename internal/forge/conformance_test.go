@@ -18,7 +18,7 @@ func TestMemoryConformance(t *testing.T) {
 		tagged := time.Date(2026, 12, 15, 9, 30, 0, 0, time.FixedZone("CET", 3600))
 		m.SetTag("v0.1.0", tagged.Add(-time.Hour))
 		m.SetTag("v0.2.0", tagged)
-		return forgetest.Fixture{Forge: m, Login: m.Bot, Branch: memoryBranch(m), LineComment: memoryLineComment(m), Runs: memoryRuns(m), ForkPull: &fork,
+		return forgetest.Fixture{Forge: m, Login: m.Bot, Branch: memoryBranch(m), LineComment: memoryLineComment(m), Runs: memoryRuns(m), Rerun: 15, ForkPull: &fork,
 			Tag: "v0.2.0", TagDate: tagged, Merge: m.MergePullRequest,
 			Reopen: func(_ *testing.T, number int64) { m.SetOpen(number, true) }}
 	})
