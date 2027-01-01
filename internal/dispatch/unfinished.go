@@ -120,8 +120,8 @@ func (s *Service) holdsUnfinished(ctx context.Context, pr forge.PullRequest) (ti
 }
 
 // runWork is what an implementer's or a reproducer's run did on the ticket's branch: what saveUnfinished
-// needs of it. Its methods do nothing on a nil one, which a run outside a state has
-// (`/ai resolve-conflicts`).
+// needs of it, and for `/ai resolve-conflicts`, keepPartial. Its methods do nothing on a nil one, which a
+// run with no branch has.
 type runWork struct {
 	branch, base string
 	// merge is the merge at the run's start, of mergedFrom.
@@ -178,6 +178,12 @@ func (w *runWork) unresolved(work Workspace) []string {
 // (#813), or by a further call refused for lack of time. A run that also changed the git state, reached the usage limit,
 // was paused or was marked lost never qualifies, nor one whose commit push has kept already.
 func (r *stateRun) stoppedByTime(err error) bool {
+	return r.work != nil && r.kept == nil && endedByTime(err)
+}
+
+// endedByTime tells whether a time limit ended the run, and nothing that rules out keeping its work: the
+// rule of stoppedByTime and of `/ai resolve-conflicts` (#814).
+func endedByTime(err error) bool {
 	var (
 		guard   *checkoutError
 		jd      *jobDeadlineError
@@ -185,7 +191,7 @@ func (r *stateRun) stoppedByTime(err error) bool {
 		quiet   *agent.StalledError
 		refused *refusedCallError
 	)
-	if _, limited := agent.UsageLimit(err); r.work == nil || r.kept != nil || limited || errors.As(err, &guard) || errors.Is(err, errStopped) || errors.Is(err, errLost) {
+	if _, limited := agent.UsageLimit(err); limited || errors.As(err, &guard) || errors.Is(err, errStopped) || errors.Is(err, errLost) {
 		return false
 	}
 	return errors.As(err, &jd) || errors.As(err, &tout) || errors.As(err, &quiet) || errors.As(err, &refused)

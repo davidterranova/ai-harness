@@ -177,7 +177,7 @@ The report on the ticket names the branch and links the pull request. It says so
 | The pull request cannot be read | Names the branch and gives the error; what an earlier stop recorded about the pull request still counts |
 | The platform has no drafts | Leaves the pull request ready, with the statement: do not merge it |
 
-The work of `/ai resolve-conflicts`, and of a run that fails for another reason (checks that still fail after the last attempt, an unusable report, a second stop at the turn limit), is discarded. The job log has an entry when work is kept (`issue`, `agent`, `branch`, `pull`, `cause`) and when it is not (with the error).
+The work of `/ai resolve-conflicts` is kept in [a way of its own](#the-partial-merge-of-a-stopped-ai-resolve-conflicts). The work of a run that fails for another reason (checks that still fail after the last attempt, an unusable report, a second stop at the turn limit) is discarded. The job log has an entry when work is kept (`issue`, `agent`, `branch`, `pull`, `cause`) and when it is not (with the error).
 
 For the engine, the proof that a branch holds unfinished work is a hidden `<!-- ai-harness:unfinished {…} -->` record in the run's report on the ticket ([Guardrails](security.md#guardrails)); editing the pull request's description does not change it. The newest record counts, while the branch it names exists.
 
@@ -188,6 +188,28 @@ For the engine, the proof that a branch holds unfinished work is a hidden `<!-- 
 - **The delivery.** The statement leaves the pull request, and the pull request is marked ready, unless a CI handoff is pending: it then stays a draft until the last one is applied or dismissed ([Review and merge](review.md#review-and-merge)). The description of a pull request opened for the unfinished work is replaced by the agent's `PR_DESCRIPTION:`, else by its report; its pending CI handoffs and its records of opt-in tests are kept. Any other pull request keeps its description. The title does not change. If one of these steps fails, the work is delivered all the same, and the report says what to do by hand.
 
 Any agent's delivery on the branch ends its unfinished state. `/ai resolve-conflicts` does not: it only merges the base.
+
+### The partial merge of a stopped `/ai resolve-conflicts`
+
+When one of the same four limits stops a [`/ai resolve-conflicts`](review.md#review-and-merge), the engine keeps what the agent had resolved. It commits the merge as it is, conflict markers included, and pushes it to a branch of its own, `<branch>-kept-<short sha>`. The pull request's branch does not change, no label and no pull request is added, and no check runs. The save ends at most 3 minutes after the job deadline. The agent's changes to CI files are left out and handed over as a patch in the report.
+
+The report names the kept branch, what stopped the run, the last tool call when it is known, and the files still unresolved. A file that git left without markers (deleted on one side, or binary) counts as unresolved until an agent call has ended by itself. Nothing is pushed when the agent had changed no file, when the run was paused or marked lost, or when the agent changed the git state. When the push fails, the report gives the error and the work is lost.
+
+**The next run** on the same pull request, a person's or the engine's automatic one, starts from the newest kept work:
+
+- It merges the base again, puts the kept work in place, and brings in what the branch and the base gained since. The agent gets the files still unresolved and those with a new conflict, and is told what stopped the earlier run and its last tool call. It is told so too when nothing was kept.
+- The result is pushed to the pull request's branch only when no marker is left and the checks pass, even when the agent changes no file. It is one ordinary merge commit: the kept commit never enters the branch's history.
+- A run that is stopped again keeps its work on a new branch, and the newest counts. One that had added nothing leaves the earlier work in use.
+
+The run starts from the pull request's branch instead, and its report says why, when:
+
+- the kept branch was deleted, or no longer holds the recorded commit;
+- the pull request's branch already contains the base commit that the kept work merged, or was rewritten since;
+- the base was rewritten since.
+
+When the base merges without a conflict, or the branch is up to date, no agent runs and the kept work is not needed. The engine never deletes a kept branch: the report of the run that brings the pull request up to date says that it can be deleted. Commits you add to a kept branch are not picked up: push such work to the pull request's branch.
+
+The record is a hidden `<!-- ai-harness:partial-merge {…} -->` at the end of the report, and only one in a comment of the harness account counts. The job log has the entry `partial merge kept` (`pull`, `branch`, `cause`) or `partial merge not kept` (with the reason or the error).
 
 ## What it costs
 
