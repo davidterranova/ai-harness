@@ -42,6 +42,9 @@ type HookSandbox struct {
 	// the limit of the project.yaml loaded at the job's start, never of the checkout's. The prefix runs no
 	// command without a positive one. It does not apply to the hooks.
 	CommandTimeout time.Duration `json:"command_timeout"`
+	// WatchMemory says that the job's memory is watched (ClaudeCLI.Memory): the shell prefix then
+	// registers each command, and stops it when the runner asks (#815).
+	WatchMemory bool `json:"watch_memory,omitempty"`
 	// HookCommand and HookConfig are set in a call's sandbox configuration only, when the call has a
 	// Stop hook: the exact command the engine wrote for the hook in the call's settings, and its
 	// configuration file. The shell prefix runs that command, and only that one, as `harness check-hook`

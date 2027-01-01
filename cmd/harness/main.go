@@ -362,6 +362,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	// before any agent call (TD-9).
 	sb, stopSandbox := startSandbox(ctx, conf.proj, sandbox.HostSystem(), issue, log)
 	defer stopSandbox()
+	sb.Memory, d.MemoryLimit = jobMemory("/", log)
 	d.Runner = sandboxedRunner(claudeRunner(conf.agents.Claude, conf.proj.Claude.Auth, os.Environ(), getenv, log), sb)
 	d.Mocks = mockPublisher(client.Repo(), log, getenv)
 	d.Dir = dir

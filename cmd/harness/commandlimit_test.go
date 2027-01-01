@@ -140,16 +140,16 @@ func TestRunLimitedTellsTheLimitFromOtherEnds(t *testing.T) {
 			return cmd
 		}
 	}
-	if err := runLimited(context.Background(), 200*time.Millisecond, atTheLimit("exit 0")); err != nil {
+	if err := runLimited(context.Background(), 200*time.Millisecond, nil, atTheLimit("exit 0")); err != nil {
 		t.Errorf("a command that succeeded as the limit passed: %v, want its success", err)
 	}
 	var exit *exec.ExitError
-	if err := runLimited(context.Background(), 200*time.Millisecond, atTheLimit("exit 3")); !errors.As(err, &exit) || exit.ExitCode() != 3 {
+	if err := runLimited(context.Background(), 200*time.Millisecond, nil, atTheLimit("exit 3")); !errors.As(err, &exit) || exit.ExitCode() != 3 {
 		t.Errorf("a command that failed as the limit passed: %v, want its status 3", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := runLimited(ctx, time.Hour, shell("exec sleep 600")); err == nil || errors.As(err, new(*commandStopError)) {
+	if err := runLimited(ctx, time.Hour, nil, shell("exec sleep 600")); err == nil || errors.As(err, new(*commandStopError)) {
 		t.Errorf("a call that ended: %v, want another error than the limit's", err)
 	}
 }
