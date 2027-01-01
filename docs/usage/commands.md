@@ -47,7 +47,7 @@ Each command gets exactly one reply, even when several runs start at once; a com
 - **A single ticket** approved to Todo moves on to In Progress, and the implementer starts. `--model` and `--effort` apply to the implementer's run; `--budget` sets the ticket's budget, as on `/ai start`. A paused ticket moves on, and no agent starts until `/ai resume`.
 - **A part that an open issue blocks** stays in Todo, and the reply names its blockers. So does a ticket whose blockers cannot be read.
 - **A split** creates the parts, then starts every part that nothing blocks, as `/ai start` on the split ticket does; a part that comes after another one (its `After:` line) stays in Todo until its blockers are closed.
-- **A `required` design verdict** sends the ticket to Architecture, where the architect starts, and nothing is started. The reply says so; once the design is in, `/ai approve --start` there approves and starts it.
+- **A `required` design verdict** sends the ticket to Architecture, where the architect starts, and nothing is started. The reply says so; once the design is in, `/ai approve --start` there approves and starts it. From `feature@14`, a ticket in UX that `/ai ux` sent from Architecture goes back there in the same way, whatever its design verdict.
 - **A bug in Confirm** moves to Fix, as `/ai approve` does; the implementer starts there anyway.
 - **No `/ai start` move** out of the approved state in the ticket's workflow version: the ticket is approved, and the reply says there is nothing to start.
 - **The start fails** after the approval: the ticket stays approved in Todo, and the reply says to comment `/ai start`.

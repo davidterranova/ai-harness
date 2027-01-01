@@ -402,6 +402,38 @@ func TestArchitectRevisesForTheInterface(t *testing.T) {
 	}
 }
 
+// AC-13: a design that the architect delivered before `/ai ux` does not count as the revision.
+func TestArchitectRevisesItsEarlierDesign(t *testing.T) {
+	e, runner := returnEnv(t, 14, project.AutonomyStandard, returnBody(notNeededLine, "", false))
+	runner.replies["architect"] = []agent.Result{
+		designReply("First.", designDoc("v2", twoOptions, noDecisions, uncovered)),
+		designReply("Revised.", designDoc("v3", twoOptions, noDecisions, uncovered)),
+	}
+	runner.replies["designer"] = []agent.Result{designerReply("changed")}
+	e.run()
+	command(t, e.mem, e.svc, "/ai ux")
+	e.run()
+	command(t, e.mem, e.svc, "/ai approve")
+	e.wantStatus("status/architecture")
+	e.run()
+
+	tasks := runner.tasks("architect")
+	if len(tasks) != 2 {
+		t.Fatalf("%d architect calls, want 2", len(tasks))
+	}
+	wantNone(t, tasks[0], interfaceChanged)
+	wantAll(t, tasks[1], "### Current design", "Components (v2).", "A button (changed).", interfaceChanged)
+}
+
+// D-1 of #838: with no interface design to approve yet, the block still names Architecture as the
+// destination after the designer's round.
+func TestBlockNamesTheReturnBeforeAnInterface(t *testing.T) {
+	e, _ := returnEnv(t, 14, project.AutonomyAuto, verdictTicketBody(notNeededLine, "", true))
+	command(t, e.mem, e.svc, "/ai ux")
+	e.wantStatus("status/ux")
+	wantAll(t, e.block(), "to **Architecture** (the `architect` agent runs), where `/ai ux` sent it from")
+}
+
 // A ticket that did not come back from such a stay gets no revision instruction.
 func TestNoRevisionWithoutAReturn(t *testing.T) {
 	for name, path := range map[string][]string{
