@@ -81,7 +81,7 @@ func (r *stateRun) resolveMoved(ctx context.Context, branch string, conflicts []
 			break
 		}
 		if attempt == MaxAttempts {
-			return fmt.Errorf("the conflicts of the merge of what the branch `%s` gained during the run are not resolved after %d attempts: %s still hold markers", branch, attempt, quoteAll(left))
+			return ofWork(fmt.Errorf("the conflicts of the merge of what the branch `%s` gained during the run are not resolved after %d attempts: %s still hold markers", branch, attempt, quoteAll(left)))
 		}
 		t = fixedTask(followUpPart, fmt.Sprintf("These files still hold conflict markers (`<<<<<<<` or `>>>>>>>`): %s. Resolve the conflicts in them, keeping the intent of both sides, then finish with a short summary of how you resolved them.", quoteAll(left)))
 	}

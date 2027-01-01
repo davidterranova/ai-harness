@@ -25,6 +25,7 @@ func TestCauseOf(t *testing.T) {
 		"the turn limit not resumed": {notResumed(turns, "no session"), usage.CauseTurnLimit},
 		"the turn limit again":       {&turnLimitAgainError{agent: "implementer", err: turns}, usage.CauseTurnLimit},
 		"the agent's timeout":        {&agent.TimeoutError{Agent: "implementer", Timeout: time.Minute}, usage.CauseTimeout},
+		"a stall":                    {&agent.StalledError{Agent: "implementer"}, usage.CauseStalled},
 		"an agent that cannot start": {&agent.StartError{Reason: "too large"}, usage.CauseCannotStart},
 		"an E2BIG":                   {fmt.Errorf("exec: %w", syscall.E2BIG), usage.CauseCannotStart},
 		"a check that still fails":   {&checksError{"the check `make test` still fails"}, usage.CauseChecks},
@@ -94,6 +95,7 @@ func TestAFailedAskRecordsItsCause(t *testing.T) {
 		want usage.Cause
 	}{
 		"the agent's timeout": {&agent.TimeoutError{Agent: "assistant", Timeout: time.Minute}, usage.CauseTimeout},
+		"a stall":             {&agent.StalledError{Agent: "assistant"}, usage.CauseStalled},
 		"the turn limit":      {&agent.TurnLimitError{Agent: "assistant"}, usage.CauseTurnLimit},
 		"cannot start":        {&agent.StartError{Reason: "too large"}, usage.CauseCannotStart},
 		"the job deadline":    {&jobDeadlineError{}, usage.CauseJobDeadline},
@@ -128,7 +130,7 @@ func TestAFailedAskRecordsItsCause(t *testing.T) {
 // the same cause, and a deferred run's records none (FR-2, EC-2, EC-3).
 func TestEveryRecordOfAResumedRunCarriesItsCause(t *testing.T) {
 	a := agent.Agent{Name: "implementer", Model: "m"}
-	u := runUsage{id: "7-c3"}.failedWith(&turnLimitAgainError{agent: "implementer", err: &agent.TurnLimitError{}})
+	u := runUsage{id: "7-c3"}.failedWith(nil, &turnLimitAgainError{agent: "implementer", err: &agent.TurnLimitError{}})
 	body := botService().closing(u, a, twoSegments(), usage.Failed)
 	runs, err := usage.ReadAll(body)
 	if err != nil || len(runs) < 2 {

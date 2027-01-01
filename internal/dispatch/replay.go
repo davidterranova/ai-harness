@@ -152,7 +152,8 @@ func (r *stateRun) replayOf(ctx context.Context, t task) (Replay, error) {
 	if rt := textsOf(ctx); rt != nil {
 		texts = rt.path()
 	}
-	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a), Task: text, StopHook: s.stopHookFor(a), Texts: texts}
+	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a), Task: text, StopHook: s.stopHookFor(a), Texts: texts,
+		Log: s.Log.With("issue", r.is.Number, "agent", a.Name)}
 	return Replay{Request: req, CurrentText: true}, nil
 }
 

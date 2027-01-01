@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/memwatch"
 )
 
 // ResumeReserve is the time a turn-limit resume, or any further call of a delivering run, needs before
@@ -54,6 +56,10 @@ type resumeGate struct {
 	longestStep time.Duration
 	wholeStep   bool
 	unchecked   bool
+	// memory measures the run, and lastCheck tells whether its latest window was a check's, not a call's
+	// (#816).
+	memory    *memwatch.Measure
+	lastCheck bool
 }
 
 // measured notes a check step of the engine that took d. whole tells that d is the time of a full step:
@@ -99,6 +105,7 @@ func (r *stateRun) newGate() *resumeGate {
 			return false, err
 		},
 		pauseStops: true,
+		memory:     r.s.newMemory(),
 	}
 }
 
@@ -136,6 +143,7 @@ func (s *Service) commandGate(ticketOf func(context.Context) int64) *resumeGate 
 		return ticket
 	}
 	return &resumeGate{
+		memory: s.newMemory(),
 		budget: func(ctx context.Context) (float64, float64, error) {
 			n := of(ctx)
 			if n == 0 {
@@ -235,13 +243,20 @@ func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.Res
 		defer cancel()
 	}
 	r.s.makePictures(r.issue, req.Agent) // before each call: a Discard may have removed it since the last one
-	res, err := r.s.Runner.Run(ctx, req)
+	watched, done := r.gate.watch(ctx, false)
+	res, err := r.s.Runner.Run(watched, req)
+	done()
 	if h := res.StopHook; h != nil {
 		r.s.Log.Info("stop hook", "issue", r.issue, "agent", req.Agent.Name, "blocks", h.Blocks, "reasons", h.Reasons)
 	}
 	res.Delegation = req.Delegation
 	res.Text = neutralise(res.Text)
 	res.Text, res.Problems = ExtractProblems(res.Text)
+	res.LastTool = neutraliseTool(res.LastTool)
+	var quiet *agent.StalledError
+	if errors.As(err, &quiet) {
+		quiet.Last = neutraliseTool(quiet.Last) // whoever reads the error posts it
+	}
 	if err != nil {
 		if msg := neutralise(err.Error()); msg != err.Error() {
 			err = &neutralisedError{msg: msg, err: err}
@@ -258,7 +273,19 @@ func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.Res
 		res.SessionID = req.Resume // a resumed call goes on in the session it resumed
 	}
 	r.collect(res, kind)
-	return r.s.stoppedCall(err, limit)
+	return ofWork(r.s.stoppedCall(err, limit))
+}
+
+// markerStart finds the start of every marker of the engine, a run tag's included.
+var markerStart = regexp.MustCompile(`(?i)(ai-harness:)(\S)`)
+
+// neutraliseTool is the tool call c with every marker of the engine in its summary broken (#813, NFR-1):
+// more than neutralise breaks, since no reader needs one there.
+func neutraliseTool(c *agent.ToolCall) *agent.ToolCall {
+	if c == nil {
+		return nil
+	}
+	return &agent.ToolCall{Summary: markerStart.ReplaceAllString(c.Summary, "$1 $2"), Ended: c.Ended}
 }
 
 // collect adds a call's figures to the run's totals, and to its segments when it resumed. The run's

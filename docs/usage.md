@@ -64,8 +64,12 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
   - [The usage limit](usage/limits-and-cost.md#the-usage-limit)
   - [The turn limit and retries](usage/limits-and-cost.md#the-turn-limit-and-retries)
     - [The time kept for the checks](usage/limits-and-cost.md#the-time-kept-for-the-checks)
+    - [A stalled call](usage/limits-and-cost.md#a-stalled-call)
+    - [The job's memory](usage/limits-and-cost.md#the-jobs-memory)
     - [The unfinished work of a stopped run](usage/limits-and-cost.md#the-unfinished-work-of-a-stopped-run)
+    - [The partial merge of a stopped `/ai resolve-conflicts`](usage/limits-and-cost.md#the-partial-merge-of-a-stopped-ai-resolve-conflicts)
   - [What it costs](usage/limits-and-cost.md#what-it-costs)
+    - [The memory of a run](usage/limits-and-cost.md#the-memory-of-a-run)
     - [Statistics](usage/limits-and-cost.md#statistics)
     - [Known causes of problem lines](usage/limits-and-cost.md#known-causes-of-problem-lines)
 - **[Following and fixing a run](usage/troubleshooting.md)**: the run log, stopping and retrying, and what to do about each failure message.
@@ -80,7 +84,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
     - [The preflight](usage/security.md#the-preflight)
     - [General Bash](usage/security.md#general-bash)
   - [Claude credential](usage/security.md#claude-credential)
-- **[Configuring a repository](usage/configuration.md)**: models and run settings, guidelines per agent, delegation to a subagent, the runners, and the CI workflows whose end starts a reconcile.
+- **[Configuring a repository](usage/configuration.md)**: models and run settings, guidelines per agent, delegation to a subagent, the runners, the time limit of a command, and the CI workflows whose end starts a reconcile.
   - [Claude settings per repository](usage/configuration.md#claude-settings-per-repository)
   - [Repository guidelines per agent](usage/configuration.md#repository-guidelines-per-agent)
   - [Delegation](usage/configuration.md#delegation)
@@ -88,9 +92,11 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
   - [Runners](usage/configuration.md#runners)
     - [The time limit of the agents job](usage/configuration.md#the-time-limit-of-the-agents-job)
     - [The decision before an agent job](usage/configuration.md#the-decision-before-an-agent-job)
+  - [The time limit of a command](usage/configuration.md#the-time-limit-of-a-command)
   - [CI workflows](usage/configuration.md#ci-workflows)
 - **[For operators and maintainers](usage/operators.md)**: the `harness` commands, the Makefile targets and the opt-in test suites.
   - [Operator commands](usage/operators.md#operator-commands)
+    - [Setup improvements](usage/operators.md#setup-improvements)
     - [Timeouts reaching Gitea from macOS](usage/operators.md#timeouts-reaching-gitea-from-macos)
     - [Makefile targets (this repository)](usage/operators.md#makefile-targets-this-repository)
   - [Opt-in test suites](usage/operators.md#opt-in-test-suites)

@@ -280,6 +280,15 @@ func (w planWork) MergeRemote(context.Context, string) (gitops.MergeResult, erro
 	return planRefuse[gitops.MergeResult](w.p, "working copy: MergeRemote")
 }
 
+func (w planWork) ContinueMerge(context.Context, string, gitops.KeptMerge, gitops.MergeResult) (gitops.MergeResult, string, error) {
+	m, err := planRefuse[gitops.MergeResult](w.p, "working copy: ContinueMerge")
+	return m, "", err
+}
+
+func (w planWork) WorkTree(context.Context) (string, error) {
+	return planRefuse[string](w.p, "working copy: WorkTree")
+}
+
 // WithMarkers has no error to return: the use is only recorded.
 func (w planWork) WithMarkers([]string) []string {
 	_ = w.p.refuse("working copy: WithMarkers")

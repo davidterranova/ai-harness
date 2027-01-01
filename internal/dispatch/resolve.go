@@ -72,6 +72,22 @@ type resolveRun struct {
 	// label is the ai/* label the ticket had before the command, put back when it ends (FR-16).
 	label     string
 	conflicts []string
+	// merging is the merge in progress the agent works on, whose files in conflict are conflicts.
+	merging gitops.MergeResult
+	// earlier is the newest record of a stopped run of the pull request (#814), nil for none. settled is set
+	// when the pull request's branch already contains the base commit it merged. continued is set when this
+	// run goes on from the work it kept, unused says why it does not, and taken are the conflicts that work
+	// had resolved.
+	earlier   *partialRecord
+	settled   bool
+	continued bool
+	unused    string
+	taken     []string
+	// before is the working tree before the first agent call (WorkTree), and commit the merge once committed.
+	before, commit string
+	// partial is the record of this run's own stop by a time limit, and lost why it kept no new work.
+	partial *partialRecord
+	lost    string
 	// conflicted is the head whose merge with the base conflicts, and baseTip the base's tip, read just
 	// before the merge fetched it; each is "" when it cannot be read.
 	conflicted, baseTip string
@@ -475,13 +491,16 @@ func (rr *resolveRun) merge(ctx context.Context) error {
 		if !existed {
 			return rr.fail(ctx, fmt.Errorf("the branch %s of pull request #%d is not on the remote", head, rr.pr.Number))
 		}
+		if err := rr.readEarlier(ctx); err != nil {
+			return rr.fail(ctx, err)
+		}
 		m, err := work.MergeBaseAs(ctx, head, base, rr.message())
 		if err != nil {
 			return rr.fail(ctx, fmt.Errorf("merge %s into %s: %w", base, head, err))
 		}
 		switch {
 		case len(m.Conflicts) > 0:
-			rr.conflicts = m.Conflicts
+			rr.conflicts, rr.merging = m.Conflicts, m
 			// A conflicting merge makes no commit: HEAD is still the pull request's head.
 			if rr.conflicted, err = work.HeadCommit(ctx); err != nil {
 				s.Log.Warn("cannot read the conflicting head: a question will not name it", rr.logAttrs("error", err)...)
@@ -563,9 +582,14 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 			}
 			return sp, nil
 		})
+	open, err := rr.continueKept(ctx)
+	if err != nil {
+		return rr.fail(ctx, err)
+	}
 	rr.ranAgent = true
-	t := task{fixed("the conflicts and your guidance", "shorten the guidance after the command", resolveTask(s.Repo, base, head, rr.conflicts, rr.cmd))}
-	out, err := r.resolveAndCheck(ctx, t, gitops.MergeResult{Conflicts: rr.conflicts}, false)
+	defer func() { s.logMemory(n, r.agent.Name, r.gate) }()
+	t := task{fixed("the conflicts and your guidance", "shorten the guidance after the command", resolveTask(s.Repo, base, head, open, rr.earlierTask(open), rr.cmd))}
+	out, err := r.resolveAndCheck(ctx, t, rr.merging, false)
 	if err != nil {
 		return rr.failRun(ctx, err)
 	}
@@ -584,6 +608,10 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 	}
 	sha, err := work.Commit(ctx, rr.message())
 	if err != nil {
+		return rr.fail(ctx, err)
+	}
+	r.work.committed = true
+	if rr.commit, err = work.HeadCommit(ctx); err != nil {
 		return rr.fail(ctx, err)
 	}
 	if err := r.push(ctx, head, sha); err != nil {
@@ -612,14 +640,22 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 	return rr.end(ctx, resolveResolved, rr.report(sha, out, other, note))
 }
 
-// resolveTask is the agent's prompt: the merge, and nothing else (FR-9).
-func resolveTask(repo, base, head string, conflicts []string, cmd Command) string {
+// resolveTask is the agent's prompt: the merge, and nothing else (FR-9). open are the files to resolve,
+// none when an earlier run resolved them all, and earlier the section on that run (earlierTask).
+func resolveTask(repo, base, head string, open []string, earlier string, cmd Command) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Resolve the conflicts of a merge in the repository %s. The repository is checked out in the current directory, on the branch `%s`.\n\n", repo, head)
-	fmt.Fprintf(&b, "## Merge conflicts\n\nThe engine merged `%s`, the base of the pull request, into `%s`, and the merge conflicts in: %s.\nThe merge is in progress, with conflict markers in those files. This is the whole task:\n\n", base, head, quoteAll(conflicts))
-	b.WriteString("- Resolve each conflict, keeping the intent of both sides, and remove every marker (`<<<<<<<`, `=======`, `>>>>>>>`).\n")
+	fmt.Fprintf(&b, "## Merge conflicts\n\nThe engine merged `%s`, the base of the pull request, into `%s`, and ", base, head)
+	if len(open) == 0 {
+		b.WriteString("an earlier run resolved every conflict: the conflicts are resolved but untested.\nThe merge is in progress. This is the whole task:\n\n")
+		b.WriteString("- Check the resolutions, and correct one only where it is wrong. Changing no file is fine: the engine then runs the project's checks on the merge as it is.\n")
+	} else {
+		fmt.Fprintf(&b, "the merge conflicts in: %s.\nThe merge is in progress, with conflict markers in those files. This is the whole task:\n\n", quoteAll(open))
+		b.WriteString("- Resolve each conflict, keeping the intent of both sides, and remove every marker (`<<<<<<<`, `=======`, `>>>>>>>`).\n")
+	}
 	b.WriteString("- Change nothing else, except what the project's checks require after the merge (a test the merge broke, for example).\n")
 	b.WriteString("- Do not run git commands: the engine commits the merge and pushes it.\n")
+	b.WriteString(earlier)
 	if g := strings.TrimSpace(cmd.Args); g != "" {
 		fmt.Fprintf(&b, "\n## Guidance from @%s\n\n%s\n", cmd.Author, g)
 	}
@@ -666,6 +702,8 @@ func (rr *resolveRun) report(sha string, out attemptOutcome, other []string, ciN
 		switch {
 		case r.ci[p] != "":
 			h = "the base's version is kept: the agent's resolution changes a CI file, so it is handed over as a patch (see below)"
+		case h == "" && slices.Contains(rr.taken, p):
+			h = "resolved in the partial merge that an earlier run kept"
 		case h == "":
 			h = "not described by the agent"
 		}
@@ -726,9 +764,13 @@ func (rr *resolveRun) asked(ctx context.Context, q agentQuestion) error {
 // failRun ends a run the agent's loop or the push ended with an error.
 func (rr *resolveRun) failRun(ctx context.Context, err error) error {
 	r, s := rr.run, rr.run.s
+	if endedByTime(err) {
+		if stop := rr.keepPartial(ctx, err); stop != nil {
+			err = stop
+		}
+	}
 	rr.err = err
 	head, base := rr.pr.Head, rr.pr.Base
-	var jd *jobDeadlineError
 	switch {
 	case r.kept != nil:
 		k := r.kept
@@ -740,6 +782,9 @@ func (rr *resolveRun) failRun(ctx context.Context, err error) error {
 		if agent.CannotStart(err) {
 			s.Log.Error("resolve-conflicts failed: the agent cannot start, its merge is kept", rr.logAttrs("agent", r.agent.Name, "branch", k.kept, "error", err)...)
 			next = ".\n\n" + cannotStartAdvice(err, "post `/ai resolve-conflicts` again")
+		}
+		if rr.partial != nil {
+			next = fmt.Sprintf(", or post `/ai resolve-conflicts` again to continue from it. With what `%s` gained, it is **untested**.%s", k.branch, rr.partial.lastTool())
 		}
 		return rr.end(ctx, resolveFailed, fmt.Sprintf("❌ **`/ai resolve-conflicts` failed:** %s\n\n> ⚠️ %s. The merge of `%s`, with the conflicts in %s resolved, is kept on the branch `%s`, not on `%s`, so it is not lost. Merge `%s` into `%s` by hand%s",
 			oneLine(err.Error()), what, base, quoteAll(rr.conflicts), k.kept, k.branch, k.kept, k.branch, next))
@@ -754,13 +799,8 @@ func (rr *resolveRun) failRun(ctx context.Context, err error) error {
 	switch {
 	case errors.Is(err, errStopped):
 		return rr.end(ctx, resolveStopped, fmt.Sprintf("⏹️ `/ai resolve-conflicts` was stopped (`ai/paused`): the agent's work was discarded, and nothing was pushed or posted. `%s` is as it was. Comment `/ai resume`, then post `/ai resolve-conflicts` again.", head))
-	case errors.As(err, &jd):
-		s.logJobStop("resolve-conflicts stopped: the job's time ran out", r.is.Number, r.agent.Name)
-		detail := jobStopDetail(err)
-		if detail != "" {
-			detail = " " + detail
-		}
-		return rr.end(ctx, resolveFailed, fmt.Sprintf("⏱️ **The job ran out of time** (job timeout %s): the `%s` agent was stopped, its work was discarded, and nothing was pushed.%s `%s` is as it was. Post `/ai resolve-conflicts` again.", s.JobTimeout, r.agent.Name, detail, head))
+	case rr.partial != nil:
+		return rr.end(ctx, resolveFailed, rr.stoppedText(err))
 	case errors.Is(err, gitops.ErrPushRefused) || workflowsDenied(err):
 		return rr.refused(ctx, err)
 	case agent.CannotStart(err):
@@ -831,6 +871,9 @@ func (rr *resolveRun) end(ctx context.Context, outcome, text string) error {
 	s.Log.Log(ctx, level, "resolve-conflicts", rr.logAttrs("branch", rr.pr.Head, "base", rr.pr.Base, "conflicts", rr.conflicts, "outcome", outcome)...)
 	s.setAgentLabel(ctx, n, rr.label)
 	body := text
+	if note := rr.earlierNote(outcome); note != "" {
+		body += "\n\n" + note
+	}
 	if !ok && len(r.ci) > 0 {
 		body += "\n\n" + rr.ciSection("The command stopped before it pushed, so they are kept here", fmt.Sprintf("on the branch `%s`", rr.pr.Head))
 	}
@@ -841,10 +884,17 @@ func (rr *resolveRun) end(ctx context.Context, outcome, text string) error {
 			body += "\n\n" + r.closing(usage.OK)
 		}
 	}
-	if rr.own {
-		return s.finishOwn(ctx, n, r.claim.ID, replyBody(rr.cmd, body))
-	}
 	reply := replyBody(rr.cmd, body)
+	if rr.partial != nil {
+		if line, err := rr.partial.line(); err != nil { // the report still goes out
+			s.Log.Error("the next run cannot continue from this one", rr.logAttrs("error", err)...)
+		} else {
+			reply += "\n" + line
+		}
+	}
+	if rr.own {
+		return s.finishOwn(ctx, n, r.claim.ID, reply)
+	}
 	if ok && rr.pushed != "" {
 		reply += "\n" + headRecordLine(n, rr.pushed, headByResolve)
 	}

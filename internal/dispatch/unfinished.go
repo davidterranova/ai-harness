@@ -16,9 +16,9 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 )
 
-// When the job deadline, the agent's timeout or a call refused for lack of time stops an implementer's or
-// a reproducer's state run, the engine keeps its unfinished work (#724): it pushes the changes to the
-// ticket's branch, and an implementer's go into a draft pull request that says they are unfinished. The
+// When the job deadline, the agent's timeout, a stall or a call refused for lack of time stops an
+// implementer's or a reproducer's state run, the engine keeps its unfinished work (#724): it pushes the
+// changes to the ticket's branch, and an implementer's go into a draft pull request that says they are unfinished. The
 // run still fails, and `/ai retry` continues from the branch. One place does it, saveUnfinished, after the
 // run has failed and before its checkout is discarded (TD-4).
 
@@ -120,8 +120,8 @@ func (s *Service) holdsUnfinished(ctx context.Context, pr forge.PullRequest) (ti
 }
 
 // runWork is what an implementer's or a reproducer's run did on the ticket's branch: what saveUnfinished
-// needs of it. Its methods do nothing on a nil one, which a run outside a state has
-// (`/ai resolve-conflicts`).
+// needs of it, and for `/ai resolve-conflicts`, keepPartial. Its methods do nothing on a nil one, which a
+// run with no branch has.
 type runWork struct {
 	branch, base string
 	// merge is the merge at the run's start, of mergedFrom.
@@ -174,20 +174,27 @@ func (w *runWork) unresolved(work Workspace) []string {
 }
 
 // stoppedByTime tells whether err ended a run whose unfinished work the engine keeps (TD-4): an
-// implementer's or a reproducer's, stopped by the job deadline, by the agent's own timeout, or by a
-// further call refused for lack of time. A run that also changed the git state, reached the usage limit,
+// implementer's or a reproducer's, stopped by the job deadline, by the agent's own timeout, by a stall
+// (#813), or by a further call refused for lack of time. A run that also changed the git state, reached the usage limit,
 // was paused or was marked lost never qualifies, nor one whose commit push has kept already.
 func (r *stateRun) stoppedByTime(err error) bool {
+	return r.work != nil && r.kept == nil && endedByTime(err)
+}
+
+// endedByTime tells whether a time limit ended the run, and nothing that rules out keeping its work: the
+// rule of stoppedByTime and of `/ai resolve-conflicts` (#814).
+func endedByTime(err error) bool {
 	var (
 		guard   *checkoutError
 		jd      *jobDeadlineError
 		tout    *agent.TimeoutError
+		quiet   *agent.StalledError
 		refused *refusedCallError
 	)
-	if _, limited := agent.UsageLimit(err); r.work == nil || r.kept != nil || limited || errors.As(err, &guard) || errors.Is(err, errStopped) || errors.Is(err, errLost) {
+	if _, limited := agent.UsageLimit(err); limited || errors.As(err, &guard) || errors.Is(err, errStopped) || errors.Is(err, errLost) {
 		return false
 	}
-	return errors.As(err, &jd) || errors.As(err, &tout) || errors.As(err, &refused)
+	return errors.As(err, &jd) || errors.As(err, &tout) || errors.As(err, &quiet) || errors.As(err, &refused)
 }
 
 // savedWork is what became of a stopped run's unfinished work, for its report.
@@ -219,7 +226,7 @@ func (r *stateRun) saveUnfinished(ctx context.Context, cause error) (*savedWork,
 		ctx, cancel = context.WithTimeout(ctx, s.Deadline.Add(saveLimit).Sub(s.now()))
 		defer cancel()
 	}
-	log := []any{"issue", r.is.Number, "agent", r.agent.Name, "branch", w.branch, "cause", string(causeOf(cause))}
+	log := []any{"issue", r.is.Number, "agent", r.agent.Name, "branch", w.branch, "cause", string(r.causeOf(cause))}
 	saved, err := r.save(ctx, cause)
 	switch {
 	case errors.Is(err, errStopped), errors.Is(err, errLost):
@@ -264,10 +271,10 @@ func (r *stateRun) save(ctx context.Context, cause error) (*savedWork, error) {
 	case len(changed) == 0:
 		return &savedWork{lost: "It had changed no file, so there was no work to keep and nothing was pushed."}, nil
 	}
-	saved := &savedWork{stop: stop, checks: r.finalChecks(ctx)}
+	saved := &savedWork{stop: stop, checks: r.finalChecks(ctx, cause)}
 
 	subject, summary := r.unfinishedText()
-	message := fmt.Sprintf("%s\n\nUnfinished work of the %s agent. %s", subject, r.agent.Name, stop)
+	message := fmt.Sprintf("%s\n\nUnfinished work of the %s agent. %s", subject, r.agent.Name, commitStop(stop, cause))
 	if summary != "" {
 		message += "\n\n" + summary
 	}
@@ -305,14 +312,19 @@ func (r *stateRun) save(ctx context.Context, cause error) (*savedWork, error) {
 
 // finalChecks are the results of the project's checks on the tree to push (TD-6): those of the last check
 // step when no agent call ran since, else of one more run of every check, past a failing one, until the
-// job deadline. A reproducer's work gets none.
-func (r *stateRun) finalChecks(ctx context.Context) []nextactions.CheckResult {
+// job deadline. After a stall no check runs and every one is not completed, whatever an earlier step gave:
+// its results are those of an older tree (TD-6 of #808). A reproducer's work gets none.
+func (r *stateRun) finalChecks(ctx context.Context, cause error) []nextactions.CheckResult {
 	if !r.agent.CanOpenPR {
 		return []nextactions.CheckResult{}
 	}
+	var quiet *agent.StalledError
+	if errors.As(cause, &quiet) {
+		return r.s.checksNotCompleted()
+	}
 	if calls := len(r.resumeGate().calls); calls > r.work.calls {
 		// Its error is only the deadline's, which leaves the checks from there on not completed.
-		results, _, _, _ := r.s.checkStep(ctx, true)
+		results, _, _, _ := r.s.checkStep(ctx, r.resumeGate(), true)
 		r.work.checked(results, calls)
 	}
 	if r.work.checks == nil {
@@ -416,6 +428,7 @@ func stopSentence(s *Service, err error) string {
 	var (
 		jd      *jobDeadlineError
 		tout    *agent.TimeoutError
+		quiet   *agent.StalledError
 		refused *refusedCallError
 	)
 	switch {
@@ -425,8 +438,20 @@ func stopSentence(s *Service, err error) string {
 		return fmt.Sprintf("The agent stopped at its turn limit, and its session was not resumed: %s.", refused.why())
 	case errors.As(err, &tout):
 		return fmt.Sprintf("The agent's call reached its own timeout of %s.", tout.Timeout)
+	case errors.As(err, &quiet):
+		return fmt.Sprintf("The agent's call stalled: %s.", quiet.Detail())
 	}
 	return oneLine(err.Error()) + "."
+}
+
+// commitStop is stop, the sentence on what stopped the run, for the commit message. A stall's leaves out
+// the last tool call: a closing keyword in a command would count once the branch is merged.
+func commitStop(stop string, cause error) string {
+	var quiet *agent.StalledError
+	if errors.As(cause, &quiet) {
+		return fmt.Sprintf("The agent's call stalled: its CLI sent no event for %s.", quiet.Silence.Round(time.Second))
+	}
+	return stop
 }
 
 // failUnfinished reports a run that its time stopped, with what became of its unfinished work, and the
@@ -469,7 +494,7 @@ func (r *stateRun) failUnfinished(ctx context.Context, err error, saved *savedWo
 			pull, opened = saved.earlier.Pull, saved.earlier.Opened
 		}
 		line, err := unfinishedRecord{V: unfinishedVersion, State: unfinishedKept, Ticket: number, Agent: name, Branch: r.work.branch,
-			Pull: pull, Opened: opened, SHA: saved.sha, Cause: string(causeOf(err)), Stop: saved.stop, Checks: saved.checks}.line()
+			Pull: pull, Opened: opened, SHA: saved.sha, Cause: string(r.causeOf(err)), Stop: saved.stop, Checks: saved.checks}.line()
 		if err != nil {
 			return err
 		}

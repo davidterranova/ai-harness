@@ -99,6 +99,8 @@ func TestDurations(t *testing.T) {
 		{"runs stopped by their timeout (AC-20)", comments(report(timed("r1", now, 60)), report(failedRun(timed("r2", now, 0), usage.CauseTimeout)),
 			report(stopped)+"\n"+usage.Format(stoppedSegment)),
 			figures{660, 3, 2}, figures{660, 3, 2}},
+		{"a stalled run (#813 AC-9)", comments(report(failedRun(timed("r1", now, 30), usage.CauseStalled))),
+			figures{30, 1, 1}, figures{30, 1, 1}},
 		{"a run stopped by the job's deadline", comments(report(failedRun(timed("r1", now, 30), usage.CauseJobDeadline))),
 			figures{30, 1, 1}, figures{30, 1, 1}},
 		{"a segment of 0 seconds", comments(report(timed("r1", now, 600)) + "\n" + usage.Format(resumedRun(timed("r1", now, 0), 1))),
@@ -277,6 +279,7 @@ func TestTicketCauses(t *testing.T) {
 			"🧹 **This run never reported**\n\n<!-- ai-harness:run agent=implementer entry=1 round=1 -->",
 			report(timed("r5", now, 60)),
 		}, 5, map[string]int{"turn_limit": 2, "checks": 1, OlderEngine: 1, NeverReported: 1}},
+		{"a stall (#813 AC-9)", []string{report(failedRun(timed("r1", now, 0), usage.CauseStalled))}, 1, map[string]int{"stalled": 1}},
 		{"a refusal only (AC-12)", []string{refusal}, 0, nil},
 		{"a deferred run only (AC-16)", []string{"deferred\n\n" + usage.Format(deferred)}, 0, nil},
 	}
@@ -307,7 +310,7 @@ func TestTicketCauses(t *testing.T) {
 			cells := ticketCells(t, r)
 			for column, key := range map[string]string{"failed_turn_limit": "turn_limit", "failed_timeout": "timeout", "failed_job_deadline": "job_deadline",
 				"failed_checks": "checks", "failed_report": "report", "failed_cannot_start": "cannot_start", "failed_other": "other",
-				"failed_not_recorded": NotRecorded, "failed_older_engine": OlderEngine, "failed_never_reported": NeverReported} {
+				"failed_not_recorded": NotRecorded, "failed_older_engine": OlderEngine, "failed_never_reported": NeverReported, "failed_memory": "memory", "failed_stalled": "stalled"} {
 				if _, ok := got[key]; !ok || cells[column] != strconv.Itoa(tt.want[key]) {
 					t.Errorf("csv %s = %q, json key %q present %t; want %d", column, cells[column], key, ok, tt.want[key])
 				}
@@ -325,6 +328,7 @@ func TestTheMarkdownHasNoDurations(t *testing.T) {
 			rows[i].DurationS, rows[i].RunsWithoutDuration = 12.5, 1
 			rows[i].OpenedAt, rows[i].ClosedAt = from, to
 			rows[i].FailedByCause = map[string]int{"checks": 1}
+			rows[i].Memory = Memory{PeakBytes: new(int64), LimitBytes: new(int64), Scope: "job", PressureS: new(float64)}
 		}
 	}
 	for _, rows := range [][]Total{r.ByAgent, r.ByWorkflow, r.ByWeek} {

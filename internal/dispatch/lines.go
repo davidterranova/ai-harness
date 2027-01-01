@@ -301,6 +301,7 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 	g := s.commandGate(func(ctx context.Context) int64 { return s.askUsage(ctx, is, pr, claim.ID, claim.thread).ticket })
 	ctx = WithBase(ctx, pr.Base)
 	res, runErr := s.runAgent(ctx, number, a, AskLineTask(s.Repo, s.pullContext(ctx, pr), cmd, entries), g, "")
+	s.logMemory(number, a.Name, g)
 	s.discardPull(ctx, number)
 	if runErr != nil {
 		body := ""
@@ -309,7 +310,7 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 			s.Log.Warn("line command stopped by the usage limit", "issue", number, "agent", a.Name, "until", lim.ResetAt.UTC().Format(time.RFC3339), "gated", lim.Gated)
 			body = limitReply(a.Name, cmd.Verb, lim, false)
 			if limitSpent(lim, res) {
-				body += "\n\n" + s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread).failedWith(runErr), a, res, usage.Failed)
+				body += "\n\n" + s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread).failedWith(g, runErr), a, res, usage.Failed)
 			}
 		} else {
 			s.Log.Error("agent run failed", "issue", number, "agent", a.Name, "error", runErr)
@@ -317,7 +318,7 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 				keep = labelFailed
 			}
 			body = fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n%s\n\n%s",
-				a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread).failedWith(runErr), a, res, usage.Failed))
+				a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread).failedWith(g, runErr), a, res, usage.Failed))
 		}
 		if mine {
 			s.setAgentLabel(ctx, number, keep)
@@ -331,7 +332,7 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 	if mine {
 		s.setAgentLabel(ctx, number, keep)
 	}
-	body := fmt.Sprintf("%s\n\n%s", strings.TrimSpace(res.Text), s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread), a, res, usage.OK))
+	body := fmt.Sprintf("%s\n\n%s", strings.TrimSpace(res.Text), s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread).measuredBy(g), a, res, usage.OK))
 	if err := s.finishLine(ctx, number, claim, cmd, body); err != nil {
 		return err
 	}

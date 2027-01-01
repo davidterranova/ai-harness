@@ -19,6 +19,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 )
 
@@ -90,7 +91,7 @@ func testSandbox(t *testing.T, extra ...string) (*jobSandbox, string) {
 	if err := p.WriteFile(policy); err != nil {
 		t.Fatal(err)
 	}
-	return &jobSandbox{Policy: p, RunDir: run, PolicyFile: policy, Socket: filepath.Join(run, "proxy.sock"), Bwrap: bwrap, Exe: "/usr/bin/harness", HostTmp: t.TempDir()}, argsLog
+	return &jobSandbox{Policy: p, RunDir: run, PolicyFile: policy, Socket: filepath.Join(run, "proxy.sock"), Bwrap: bwrap, Exe: "/usr/bin/harness", HostTmp: t.TempDir(), CommandTimeout: time.Minute}, argsLog
 }
 
 // writePrefixConfig writes the sandbox configuration of a call's shell prefix in a new directory.
@@ -406,7 +407,7 @@ func TestStartSandboxFailsClosed(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var logs bytes.Buffer
-			sb, stop := startSandbox(context.Background(), nil, tt.sys, 7, slog.New(slog.NewTextHandler(&logs, nil)))
+			sb, stop := startSandbox(context.Background(), project.Config{}, tt.sys, 7, slog.New(slog.NewTextHandler(&logs, nil)))
 			defer stop()
 			if sb.Err == nil || !strings.Contains(sb.Err.Error(), tt.want) {
 				t.Fatalf("err = %v, want %q", sb.Err, tt.want)
@@ -508,7 +509,7 @@ func TestStartSandboxSettlesThePolicy(t *testing.T) {
 		LookPath: func(string) (string, error) { return "/usr/bin/bwrap", nil },
 		Run:      func(context.Context, string, []string) ([]byte, error) { return nil, nil },
 	}
-	sb, stop := startSandbox(context.Background(), []string{"registry.npmjs.org"}, sys, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sb, stop := startSandbox(context.Background(), project.Config{Sandbox: project.SandboxSettings{AllowDomains: []string{"registry.npmjs.org"}}}, sys, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if sb.Err != nil {
 		t.Fatal(sb.Err)
 	}

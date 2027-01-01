@@ -114,15 +114,16 @@ func (l callLimit) over() bool { return !l.end.IsZero() && l.left <= 0 }
 
 // stoppedCall turns the error of an agent call that l bounded into a *jobDeadlineError when the job's
 // time ended it: a timeout counts for the limit that was due first when the call started, whatever the
-// clock says now (TD-5). A stop at the turn limit and a failed resume stay as they are, for the caller
-// to handle.
+// clock says now (TD-5). A stall, which came before the call's end (TD-5 of #808), a stop at the turn limit
+// and a failed resume stay as they are, for the caller to handle.
 func (s *Service) stoppedCall(err error, l callLimit) error {
 	var (
 		tout   *agent.TimeoutError
+		quiet  *agent.StalledError
 		turns  *agent.TurnLimitError
 		resume *agent.ResumeError
 	)
-	if _, limited := agent.UsageLimit(err); err == nil || limited || !l.job || errors.As(err, &turns) || errors.As(err, &resume) {
+	if _, limited := agent.UsageLimit(err); err == nil || limited || !l.job || errors.As(err, &quiet) || errors.As(err, &turns) || errors.As(err, &resume) {
 		return err
 	}
 	if errors.As(err, &tout) || !s.now().Before(l.end) {
@@ -164,16 +165,17 @@ func (s *Service) jobOver() bool {
 
 // stopped turns the error of an agent call or a check that failed after the job deadline into a
 // *jobDeadlineError. An error before the deadline stays as it is, and so does one that says which limit
-// ended the call (stoppedCall): an agent's own timeout, or a *jobDeadlineError.
+// ended the call (stoppedCall): an agent's own timeout, a stall, or a *jobDeadlineError.
 func (s *Service) stopped(err error) error {
 	if _, limited := agent.UsageLimit(err); limited {
 		return err // the run is deferred, whatever the clock says
 	}
 	var (
-		tout *agent.TimeoutError
-		jd   *jobDeadlineError
+		tout  *agent.TimeoutError
+		quiet *agent.StalledError
+		jd    *jobDeadlineError
 	)
-	if errors.As(err, &tout) || errors.As(err, &jd) {
+	if errors.As(err, &tout) || errors.As(err, &quiet) || errors.As(err, &jd) {
 		return err
 	}
 	if err != nil && s.jobOver() {
@@ -222,11 +224,12 @@ func (s *Service) logNotStarted(msg string, number int64, a agent.Agent, g *resu
 // the latest call's text and session, also with an error.
 func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t task, g *resumeGate, resume string) (agent.Result, error) {
 	if g == nil {
-		g = &resumeGate{}
+		g = &resumeGate{memory: s.newMemory()}
 	}
 	ctx, closeTexts := s.openTexts(ctx) // a run that opened none owns this call's texts
 	defer closeTexts()
-	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a), StopHook: s.stopHookFor(a), Base: RunBase(ctx)}
+	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a), StopHook: s.stopHookFor(a), Base: RunBase(ctx),
+		Log: s.Log.With("issue", issue, "agent", a.Name)}
 	if s.callLimit(a, g).over() {
 		s.logNotStarted("agent call not started: the job's time ran out", issue, a, g)
 		return agent.Result{Delegation: req.Delegation}, &jobDeadlineError{timeout: s.JobTimeout}
@@ -340,9 +343,9 @@ func (s *Service) fitTask(ctx context.Context, t task, a agent.Agent, g *resumeG
 }
 
 // limitsSection is the "Limits of this run" section of a call of agent a, whose settings are final, in
-// the run of gate g: its turn limit, and the time it has, the smaller of its timeout and the time left
-// before the job deadline less the check reserve, measured now and named by the limit it is. A value the
-// engine does not know (0) is left out; with neither known, the section is empty. It holds the values
+// the run of gate g: its turn limit, the time it has, the smaller of its timeout and the time left
+// before the job deadline less the check reserve, measured now and named by the limit it is, and the job's
+// memory limit. A value the engine does not know (0) is left out; with none known, the section is empty. It holds the values
 // only: no budget, no advice, but for a call with a Stop hook, the line that says what runs at a stop
 // (stopLine).
 func (s *Service) limitsSection(a agent.Agent, g *resumeGate) string {
@@ -358,6 +361,9 @@ func (s *Service) limitsSection(a agent.Agent, g *resumeGate) string {
 		lines = append(lines, fmt.Sprintf("- Time: %s, until %s.", approxMinutes(l.left), until))
 	} else if a.Timeout > 0 {
 		lines = append(lines, fmt.Sprintf("- Time: %s, the call's timeout.", minutes(a.Timeout)))
+	}
+	if s.MemoryLimit > 0 {
+		lines = append(lines, fmt.Sprintf("- Memory: %d MiB, the job's limit, which the whole job shares: your commands, your own process and the engine.", s.MemoryLimit>>20))
 	}
 	if line := stopLine(s.stopHookFor(a)); line != "" {
 		lines = append(lines, line)
@@ -450,15 +456,18 @@ func (s *Service) logDelegation(a agent.Agent, d agent.Delegation) {
 // runCheck runs one project check, no longer than the job deadline; the check's own limit that ends
 // earlier still applies. A check the deadline stopped returns a *jobDeadlineError, which callers must
 // not count as a failing check (FR-7). An agent controls what a check prints, so the engine's markers in
-// the output are neutralised here, before any of it is posted (#724, NFR-3).
-func (s *Service) runCheck(ctx context.Context, command string) (string, error) {
+// the output are neutralised here, before any of it is posted (#724, NFR-3). The memory of the run of gate g
+// is measured meanwhile; nil measures none (#816).
+func (s *Service) runCheck(ctx context.Context, g *resumeGate, command string) (string, error) {
 	if s.jobOver() {
 		return "", &jobDeadlineError{timeout: s.JobTimeout}
 	}
 	ctx, cancel := s.withDeadline(ctx)
 	defer cancel()
-	out, err := s.States.Checks(ctx, s.Dir, command)
-	return neutralise(out), s.stopped(err)
+	watched, done := g.watch(ctx, true)
+	out, err := s.States.Checks(watched, s.Dir, command)
+	done()
+	return neutralise(out), ofWork(s.stopped(err))
 }
 
 // jobStopMessage is the report of a run the job deadline stopped.

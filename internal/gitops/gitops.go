@@ -103,6 +103,15 @@ func (r Repo) git(ctx context.Context, args ...string) (string, error) {
 
 // gitIn runs git with stdin as its standard input, hardened (TD-7).
 func (r Repo) gitIn(ctx context.Context, stdin string, args ...string) (string, error) {
+	out, err := r.gitEnv(ctx, nil, stdin, args...)
+	if err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+// gitEnv is gitIn with env added to git's environment. It returns what git printed even when git fails.
+func (r Repo) gitEnv(ctx context.Context, env []string, stdin string, args ...string) (string, error) {
 	full := slices.Clone(hardening)
 	header, err := r.authHeader(ctx)
 	if err != nil {
@@ -115,6 +124,7 @@ func (r Repo) gitIn(ctx context.Context, stdin string, args ...string) (string, 
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Dir = r.Dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1")
+	cmd.Env = append(cmd.Env, env...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -122,7 +132,7 @@ func (r Repo) gitIn(ctx context.Context, stdin string, args ...string) (string, 
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if err := cmd.Run(); err != nil {
 		// Never echo the arguments: they carry the auth header.
-		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(errOut.String()))
+		return out.String(), fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(errOut.String()))
 	}
 	return out.String(), nil
 }
@@ -173,6 +183,8 @@ func (r Repo) ForcePush(ctx context.Context, branch string) error {
 
 // MergeResult is the outcome of merging the base branch into the agent's branch.
 type MergeResult struct {
+	// Base is the full hash of the base commit that was merged; empty when nothing was.
+	Base string
 	// Merged is set when a clean merge commit was made.
 	Merged bool
 	// Conflicts lists the paths the merge could not combine. The merge is left in progress, with
@@ -205,9 +217,14 @@ func (r Repo) MergeBaseAs(ctx context.Context, branch, base, message string) (Me
 	if message != "" {
 		args = append(args, "-m", message)
 	}
-	_, err := r.git(ctx, append(args, "origin/"+base)...)
+	merged, err := r.git(ctx, "rev-parse", "--verify", "origin/"+base+"^{commit}")
+	if err != nil {
+		return MergeResult{}, err
+	}
+	merged = strings.TrimSpace(merged)
+	_, err = r.git(ctx, append(args, "origin/"+base)...)
 	if err == nil {
-		return MergeResult{Merged: true}, nil
+		return MergeResult{Base: merged, Merged: true}, nil
 	}
 	out, derr := r.git(ctx, "diff", "--name-only", "--diff-filter=U")
 	var conflicts []string
@@ -223,7 +240,7 @@ func (r Repo) MergeBaseAs(ctx context.Context, branch, base, message string) (Me
 	sort.Strings(conflicts)
 	marked := r.WithMarkers(conflicts)
 	unmarked := slices.DeleteFunc(slices.Clone(conflicts), func(p string) bool { return slices.Contains(marked, p) })
-	return MergeResult{Conflicts: conflicts, Unmarked: unmarked}, nil
+	return MergeResult{Base: merged, Conflicts: conflicts, Unmarked: unmarked}, nil
 }
 
 // unshallow fetches the whole history of the base and the branch when the checkout is a shallow clone,

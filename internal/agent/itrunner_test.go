@@ -46,7 +46,7 @@ func newITRunner(t *testing.T, a Agent, checkout string, opt itOptions) *itRunne
 	if opt.sandbox || slices.Contains(a.Allow, GeneralBash) {
 		sb := claudeit.Start(t, checkout, cred, mode == AuthOAuthToken)
 		r.cli.HookExe = sb.Exe
-		r.cli.HookSandbox = &HookSandbox{Policy: sb.Policy, Socket: sb.Socket, RunDir: sb.RunDir, Bwrap: sb.Bwrap, HostTmp: sb.HostTmp, Caches: sb.Caches}
+		r.cli.HookSandbox = &HookSandbox{Policy: sb.Policy, Socket: sb.Socket, RunDir: sb.RunDir, Bwrap: sb.Bwrap, HostTmp: sb.HostTmp, Caches: sb.Caches, CommandTimeout: DefaultCommandTimeout}
 		if sb.Nonce != "" {
 			r.cli.Proxy = &ProxyCredential{BaseURL: sb.ProxyURL, Nonce: sb.Nonce}
 			r.secrets = append(r.secrets, sb.Nonce)

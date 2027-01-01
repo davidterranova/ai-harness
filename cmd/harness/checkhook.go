@@ -29,6 +29,13 @@ func runCheckHook(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	if *config == "" {
 		return errors.New("check-hook: no --config: it runs only as the Stop hook of an agent call, with the configuration the engine writes")
 	}
+	// The call's silence does not count while this lock is held (#813). Without it, no check runs: long
+	// checks would pass for a stall, and the engine's own check step decides anyway.
+	release, err := agent.HoldHookLock(*config)
+	if err != nil {
+		return fmt.Errorf("check-hook: %w", err)
+	}
+	defer release()
 	cfg, err := agent.ReadHookConfig(*config)
 	if err != nil {
 		return fmt.Errorf("check-hook: %w", err)

@@ -142,7 +142,7 @@ func TestTheFormatsCarryTheSameOutcomes(t *testing.T) {
 			t.Errorf("cause %s: csv %s, json %v", k, got, byCause[k])
 		}
 	}
-	if _, has := byCause["budget"]; has || byCause[OlderEngine].(float64) != 1 || len(byCause) != 10 {
+	if _, has := byCause["budget"]; has || byCause[OlderEngine].(float64) != 1 || len(byCause) != 12 {
 		t.Errorf("json causes %v, want no budget key", byCause)
 	}
 	if out := write(t, r, "outcome", "csv"); strings.Contains(out, "failed_budget") {
@@ -369,11 +369,11 @@ func TestCommandsCountByVerb(t *testing.T) {
 	}
 	total := csvTables(t, write(t, r, "outcome", "csv"))["outcome_total"][0]
 	// The command columns come before failed_older_engine and failed_never_reported (#514), then
-	// budget_raises_without_amount (#512).
-	if tail := total[len(total)-8 : len(total)-3]; !reflect.DeepEqual(tail, []string{"5", "(unknown)=1;approve=1;retry=3", "2", "(unknown)=1;approve=1", "3"}) {
+	// budget_raises_without_amount (#512), failed_memory (#816) and failed_stalled (#813).
+	if tail := total[len(total)-10 : len(total)-5]; !reflect.DeepEqual(tail, []string{"5", "(unknown)=1;approve=1;retry=3", "2", "(unknown)=1;approve=1", "3"}) {
 		t.Errorf("csv total command columns %v", tail)
 	}
-	if last := total[len(total)-1]; last != "0" {
+	if last := total[len(total)-3]; last != "0" {
 		t.Errorf("csv total budget_raises_without_amount %q", last)
 	}
 }
