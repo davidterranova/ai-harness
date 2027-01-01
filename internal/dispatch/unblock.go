@@ -333,6 +333,12 @@ func (s *Service) closedByMerge(ctx context.Context, number int64, merged *merge
 // sayOnce posts the comment with the marker once. Two jobs may post it at once; after posting, a job
 // re-reads the thread and deletes its comment when an older one with the marker exists.
 func (s *Service) sayOnce(ctx context.Context, number int64, marker, body string) error {
+	_, err := s.saidOnce(ctx, number, marker, body)
+	return err
+}
+
+// saidOnce is sayOnce that also tells whether this call posted the comment that stays.
+func (s *Service) saidOnce(ctx context.Context, number int64, marker, body string) (bool, error) {
 	has := func(cs []forge.Comment, before int64) bool {
 		return slices.ContainsFunc(cs, func(c forge.Comment) bool {
 			return c.Author == s.Bot && (before == 0 || c.ID < before) && strings.Contains(c.Body, marker)
@@ -340,22 +346,22 @@ func (s *Service) sayOnce(ctx context.Context, number int64, marker, body string
 	}
 	comments, err := s.T.ListComments(ctx, number)
 	if err != nil {
-		return fmt.Errorf("list comments of #%d: %w", number, err)
+		return false, fmt.Errorf("list comments of #%d: %w", number, err)
 	}
 	if has(comments, 0) {
-		return nil
+		return false, nil
 	}
 	mine, err := s.T.Comment(ctx, number, body+"\n\n"+marker)
 	if err != nil {
-		return fmt.Errorf("comment on #%d: %w", number, err)
+		return false, fmt.Errorf("comment on #%d: %w", number, err)
 	}
 	if comments, err = s.T.ListComments(ctx, number); err != nil {
-		return fmt.Errorf("list comments of #%d: %w", number, err)
+		return true, fmt.Errorf("list comments of #%d: %w", number, err)
 	}
 	if has(comments, mine.ID) {
-		return s.T.DeleteComment(ctx, mine.ID)
+		return false, s.T.DeleteComment(ctx, mine.ID)
 	}
-	return nil
+	return true, nil
 }
 
 // mergedTickets reads the merged pull requests once, when first asked.

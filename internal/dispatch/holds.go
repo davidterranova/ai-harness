@@ -324,8 +324,14 @@ func (r *holdReader) changes(ctx context.Context) (*nextactions.Hold, error) {
 	if !open {
 		return nil, nil
 	}
-	return &nextactions.Hold{Kind: nextactions.HoldChanges, Since: rv.SubmittedAt, Link: r.link("the review", rv.URL),
-		Names: nextactions.HoldNames{Person: safeName(rv.Author)}}, nil
+	h := &nextactions.Hold{Kind: nextactions.HoldChanges, Since: rv.SubmittedAt, Link: r.link("the review", rv.URL),
+		Names: nextactions.HoldNames{Person: safeName(rv.Author)}}
+	// A review of an earlier commit is older than the hold on this head, whose start the platform does not give:
+	// without this, a new push would be told at once as held for long (FR-1 of #824).
+	if rv.Commit != "" && r.head != "" && !strings.EqualFold(rv.Commit, r.head) {
+		h.Since = time.Time{}
+	}
+	return h, nil
 }
 
 func (r *holdReader) patch(ctx context.Context) (*nextactions.Hold, error) {
