@@ -44,6 +44,10 @@ Any other form, such as "none required." or "none, unless …", is no level: the
 
 Pending release notes are in `docs/releases.d/`, one file per change: the release gathers them into its section below.
 
+## v0.28.0
+
+- **`/ai ux` sends a ticket from Architecture back to the designer (#838).** The new version `feature@14` is `feature@13` plus this one move. Write what you want in the same comment, `/ai ux <what to change>`. Once the interface is accepted, the ticket returns to Architecture whatever its design verdict, and the architect is told to revise what the change affects ([The UX state](usage/feature-workflow.md#the-ux-state-feature12)). A repository on `feature: latest` gets it for new tickets; `/ai migrate feature@14` moves an open one, and tickets on older versions behave as before. **Action:** none.
+
 ## v0.27.0
 
 - **Under `auto`, a ticket in review that stands still for more than one hour gets one comment (#824).** When the same thing, such as a request for changes, a draft or a CI that does not end, has held the same head for more than one hour, the reconcile posts one comment that says what holds the ticket, since when, with its link and what to do, so that the people who follow the ticket are notified. It comes once for each cause and head, and not when a comment of the engine told it already, nor when only your merge is left. A ticket already held for more than one hour when you upgrade gets at most one for each cause and head. Under `standard` and `guided` nothing changes. Like the merge of parts, it needs the reconcile to pass `HARNESS_PAUSED`, as the workflow that `harness upgrade` writes does ([Involvement level](usage/involvement-level.md#involvement-level)). **Action:** none.
