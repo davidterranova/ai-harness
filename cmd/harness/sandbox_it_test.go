@@ -453,6 +453,21 @@ func TestSandboxIntegrationCommandLimit(t *testing.T) {
 	}
 }
 
+// #815 AC-1, AC-2, FR-2: in the real sandbox, with simulated memory figures, the command that exhausts the
+// memory is stopped with its detached child, and the next one runs.
+func TestSandboxIntegrationMemoryStop(t *testing.T) {
+	sb := itSandbox(t)
+	const child, parent = "98763", "98764"
+	// Looked at within the call, whose end would reap them anyway. The kernel ends the namespace right after
+	// bwrap: give it a moment.
+	gone := filepath.Join(t.TempDir(), "gone")
+	memoryStopCall(t, sb, sb.Exe, "setsid sleep "+child+" > /dev/null 2>&1 & echo started; exec sleep "+parent,
+		"i=0; while [ $i -lt 50 ]; do i=$((i+1)); cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' ' ' | grep -q 'sleep 9876[34]' || { : > '"+gone+"'; break; }; sleep 0.1; done")
+	if _, err := os.Stat(gone); err != nil {
+		t.Error("processes of the sandbox were left after the stop")
+	}
+}
+
 // sleepers are the command lines of the live `sleep <duration>` processes of the host.
 func sleepers(t *testing.T, durations ...string) []string {
 	t.Helper()

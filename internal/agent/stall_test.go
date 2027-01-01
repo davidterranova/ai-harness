@@ -53,7 +53,7 @@ func (l *onLine) Write(p []byte) (int, error) {
 
 // startedWatch is a call's watch whose silence counts from now on.
 func startedWatch(h *hookFiles, clock *handClock) *callWatch {
-	w := newCallWatch(h, nil, minSilenceLimit, clock.now)
+	w := newCallWatch(h, nil, nil, minSilenceLimit, clock.now)
 	w.start(nil)()
 	return w
 }
@@ -151,7 +151,7 @@ func TestTheStopHooksTimeIsNoSilence(t *testing.T) {
 func TestALockThatCannotBeReadLeavesTheLimit(t *testing.T) {
 	clock := newHandClock()
 	var logs bytes.Buffer
-	w := newCallWatch(nil, slog.New(slog.NewTextHandler(&logs, nil)), minSilenceLimit, clock.now)
+	w := newCallWatch(nil, nil, slog.New(slog.NewTextHandler(&logs, nil)), minSilenceLimit, clock.now)
 	w.silence.lock = strings.Repeat("x", 5000) // a name too long to open
 	w.start(nil)()
 	if stalls(w) {

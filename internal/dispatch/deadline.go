@@ -343,9 +343,9 @@ func (s *Service) fitTask(ctx context.Context, t task, a agent.Agent, g *resumeG
 }
 
 // limitsSection is the "Limits of this run" section of a call of agent a, whose settings are final, in
-// the run of gate g: its turn limit, and the time it has, the smaller of its timeout and the time left
-// before the job deadline less the check reserve, measured now and named by the limit it is. A value the
-// engine does not know (0) is left out; with neither known, the section is empty. It holds the values
+// the run of gate g: its turn limit, the time it has, the smaller of its timeout and the time left
+// before the job deadline less the check reserve, measured now and named by the limit it is, and the job's
+// memory limit. A value the engine does not know (0) is left out; with none known, the section is empty. It holds the values
 // only: no budget, no advice, but for a call with a Stop hook, the line that says what runs at a stop
 // (stopLine).
 func (s *Service) limitsSection(a agent.Agent, g *resumeGate) string {
@@ -361,6 +361,9 @@ func (s *Service) limitsSection(a agent.Agent, g *resumeGate) string {
 		lines = append(lines, fmt.Sprintf("- Time: %s, until %s.", approxMinutes(l.left), until))
 	} else if a.Timeout > 0 {
 		lines = append(lines, fmt.Sprintf("- Time: %s, the call's timeout.", minutes(a.Timeout)))
+	}
+	if s.MemoryLimit > 0 {
+		lines = append(lines, fmt.Sprintf("- Memory: %d MiB, the job's limit, which the whole job shares: your commands, your own process and the engine.", s.MemoryLimit>>20))
 	}
 	if line := stopLine(s.stopHookFor(a)); line != "" {
 		lines = append(lines, line)
