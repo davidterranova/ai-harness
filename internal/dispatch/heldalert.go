@@ -26,6 +26,9 @@ const (
 	heldLimit = time.Hour
 )
 
+// errAlertSwitchUnknown is an alert that is due in a job that gets no value of the kill switch.
+var errAlertSwitchUnknown = errors.New("HARNESS_PAUSED is not passed to the reconcile (the harness workflow must set it)")
+
 // AlertHeld posts the alerts that are due for held, what holds each ticket as SettleAllNeedsYou gave it. None is
 // posted without a kill switch known to be off. A ticket's error does not stop the others; the errors are joined,
 // and the next reconcile tries again.
@@ -39,11 +42,12 @@ func (s *Service) AlertHeld(ctx context.Context, held map[int64]nextactions.Hold
 		if s.now().Sub(h.Since) <= heldLimit {
 			continue
 		}
-		if s.KillSwitch != KillSwitchOff {
-			s.Log.Info("no alert on the tickets held for long: HARNESS_PAUSED is not passed to the reconcile (the harness workflow must set it)")
-			return nil
+		err := s.alertHeld(ctx, n, h)
+		if errors.Is(err, errAlertSwitchUnknown) { // the same for every other ticket: one line says it
+			s.Log.Info("no alert on the tickets held for long: " + err.Error())
+			break
 		}
-		if err := s.alertHeld(ctx, n, h); err != nil {
+		if err != nil {
 			s.Log.Error("alert: the ticket is left to the next reconcile", "issue", n, "blocker", h.Kind, "error", err)
 			errs = append(errs, fmt.Errorf("#%d: %w", n, err))
 		}
@@ -68,32 +72,40 @@ func (s *Service) alertHeld(ctx context.Context, n int64, h nextactions.Hold) er
 	if auto, err := s.autoLevel(ctx, n, comments); err != nil || !auto || s.holdTold(comments, n, h) {
 		return err
 	}
-	posted, err := s.saidOnce(ctx, n, fmt.Sprintf(heldFmt, n, cmp.Or(h.Head, "none"), h.Kind), heldBody(h))
+	if s.KillSwitch != KillSwitchOff {
+		return errAlertSwitchUnknown
+	}
+	posted, err := s.saidOnce(ctx, n, alertMarker(n, h), heldBody(h))
 	if posted {
 		s.Log.Info("alert posted: the ticket is held for long", "issue", n, "pull", h.Pull, "head", h.Head, "blocker", h.Kind, "since", h.Since)
 	}
 	return err
 }
 
-// holdTold tells whether another comment of the engine told the ticket of the hold, for its head: a refused
+// alertMarker is the marker of the alert on ticket n, held by h.
+func alertMarker(n int64, h nextactions.Hold) string {
+	return fmt.Sprintf(heldFmt, n, cmp.Or(h.Head, "none"), h.Kind)
+}
+
+// holdTold tells whether a comment of the engine told the ticket of the hold, for its head: its alert, a refused
 // merge, a rerun that was refused or did not help, a CI fix round that did not start; or, for any head, the
 // missing right to read the runs.
 func (s *Service) holdTold(comments []forge.Comment, n int64, h nextactions.Hold) bool {
-	var markers []string
+	markers := []string{alertMarker(n, h)}
 	switch h.Kind {
 	case nextactions.HoldMergeRefused:
-		markers = []string{fmt.Sprintf(mergeRefusedFmt, n, h.Head)}
+		markers = append(markers, fmt.Sprintf(mergeRefusedFmt, n, h.Head))
 	case nextactions.HoldRunsRefused:
-		markers = []string{fmt.Sprintf(runsRefusedFmt, n)}
+		markers = append(markers, fmt.Sprintf(runsRefusedFmt, n))
 	case nextactions.HoldCICancelled:
 		if rec, ok := readCIRerun(comments, s.Bot, n, h.Head); ok && rec.leftOut() {
 			return true
 		}
-		markers = []string{fmt.Sprintf(ciRerunToldFmt, n, h.Head)}
+		markers = append(markers, fmt.Sprintf(ciRerunToldFmt, n, h.Head))
 	case nextactions.HoldPatch: // the comment names the patch and its command
-		markers = []string{fmt.Sprintf(ciFixRecordFmt, n, h.Head, ciFixHandoff)}
+		markers = append(markers, fmt.Sprintf(ciFixRecordFmt, n, h.Head, ciFixHandoff))
 	case nextactions.HoldCIFailed:
-		markers = []string{fmt.Sprintf(ciFixRecordFmt, n, h.Head, ciFixHandoff), fmt.Sprintf(ciFixRecordFmt, n, h.Head, ciFixOwnCommits)}
+		markers = append(markers, fmt.Sprintf(ciFixRecordFmt, n, h.Head, ciFixHandoff), fmt.Sprintf(ciFixRecordFmt, n, h.Head, ciFixOwnCommits))
 	default: // the engine has no comment of its own for the others
 	}
 	return slices.ContainsFunc(comments, func(c forge.Comment) bool {

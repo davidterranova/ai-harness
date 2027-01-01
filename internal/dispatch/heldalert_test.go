@@ -32,6 +32,12 @@ func (e *rerunEnv) at(minutes, alerts int) {
 func (e *rerunEnv) alertAt(minutes int) error {
 	e.t.Helper()
 	e.svc.Now = func() time.Time { return heldFrom.Add(time.Duration(minutes) * time.Minute) }
+	return e.alert()
+}
+
+// alert runs the two last steps of a reconcile.
+func (e *rerunEnv) alert() error {
+	e.t.Helper()
 	n, ok := e.svc.next()
 	if !ok {
 		e.t.Fatal("no workflow")
@@ -172,6 +178,76 @@ func TestABlockerToldBeforeGetsNoAlert(t *testing.T) {
 			}
 			if got := countWith(e.mem, 4, heldMark); got != tt.alerts {
 				t.Errorf("%d comments hold an alert, want %d:\n%s", got, tt.alerts, joinBodies(mustComments(t, e.mem, 4)))
+			}
+		})
+	}
+}
+
+// FR-2, FR-4, EC-6: the wait for the result of a rerun begins with the request, however old the cancellation is. A
+// rerun that could not be asked is still held since the cancellation.
+func TestARerunOfAnOldCancellationGetsNoAlert(t *testing.T) {
+	arrange := func(t *testing.T) *rerunEnv {
+		e := newRerunEnv(t)
+		e.later(0)
+		cancelRun(e.mem, 900, shaA, "ci.yaml", true, time.Now().Add(-2*time.Hour))
+		return e
+	}
+	reconcile := func(e *rerunEnv, alerts int) {
+		e.t.Helper()
+		if _, err := e.svc.StartCIReruns(context.Background()); err != nil {
+			e.t.Fatal(err)
+		}
+		if err := e.alert(); err != nil {
+			e.t.Fatal(err)
+		}
+		if got := countWith(e.mem, 4, heldMark); got != alerts {
+			e.t.Fatalf("%d alerts, want %d:\n%s", got, alerts, joinBodies(mustComments(e.t, e.mem, 4)))
+		}
+	}
+	t.Run("asked", func(t *testing.T) {
+		e := arrange(t)
+		e.svc.Reruns = &staleRuns{} // the platform still shows the old result
+		reconcile(e, 0)
+		e.wantTold(1, 0)
+		asked := mustComments(t, e.mem, 4)[len(e.mem.Comments[4])-1].CreatedAt
+		e.turn(false, true, "CI was cancelled", "since "+asked.UTC().Format("2006-01-02 15:04 UTC"))
+		e.later(29 * time.Minute)
+		reconcile(e, 0)
+		e.later(2 * time.Hour)
+		reconcile(e, 0)
+		e.wantTold(1, 1)
+	})
+	t.Run("not asked", func(t *testing.T) {
+		e := arrange(t)
+		e.mem.RerunErrs = map[int64]error{900: errors.New("HTTP 502")}
+		reconcile(e, 1)
+		e.wantTold(0, 0)
+		e.wantComment(heldMark, "CI was cancelled", "why it was not rerun")
+	})
+}
+
+// D-3: without a value of HARNESS_PAUSED, one line of the log says why there is no alert, only when one is due.
+func TestAnUnknownKillSwitchIsLoggedForADueAlert(t *testing.T) {
+	for name, tt := range map[string]struct {
+		arrange func(*rerunEnv)
+		lines   int
+	}{
+		"due":      {func(*rerunEnv) {}, 1},
+		"standard": {func(e *rerunEnv) { e.svc.States.Project.Autonomy = project.AutonomyStandard }, 0},
+		"told before": {func(e *rerunEnv) {
+			e.restEnv.comment(fmt.Sprintf(heldFmt, 4, shaA, nextactions.HoldChanges))
+		}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newRerunEnv(t)
+			e.requested(shaA)
+			tt.arrange(e)
+			e.svc.KillSwitch = KillSwitchUnknown
+			if err := e.alertAt(61); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(e.logs.String(), "HARNESS_PAUSED is not passed"); got != tt.lines {
+				t.Errorf("%d lines, want %d:\n%s", got, tt.lines, e.logs)
 			}
 		})
 	}

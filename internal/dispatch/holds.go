@@ -208,7 +208,13 @@ func (r *holdReader) waited(ctx context.Context) (*nextactions.Hold, error) {
 		if h, err := r.ciRuns(ctx); err != nil || h != nil {
 			return h, err
 		}
-		return r.rerunning(ctx)
+		h, err := r.rerunning(ctx)
+		// The wait for the result began with the request, not with the cancelled job: an old cancellation would be
+		// told at once as held for long (#824).
+		if rec, ok := readCIRerun(r.comments, r.s.Bot, r.is.Number, r.head); ok && h != nil {
+			h.Since = rec.at
+		}
+		return h, err
 	case engineStepConflict:
 		if on {
 			return pausedHold(nextactions.HoldConflict), nil
