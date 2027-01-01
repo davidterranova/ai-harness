@@ -15,6 +15,9 @@ import (
 // docs/releases.md).
 const Version = "v0.26.0"
 
+// RepoURL is the address of the repository of the harness, whose tags are the releases.
+const RepoURL = "https://git.cbx95.kitesize.fr/homelab/ai-harness"
+
 // Commit is the commit the build was made from, set only by the linker
 // (-X git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version.Commit=<commit>): `make build`, `make image`
 // and the image workflow set it, except for a v* tag; release archives and a plain `go build` leave it empty.
