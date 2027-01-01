@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -57,7 +58,7 @@ func TestADeferredRunCountsApartAndSpends(t *testing.T) {
 			t.Errorf("#%d spend %v, want %v", w.Number, got.SpendUSD, w.SpendUSD)
 		}
 		got.SpendUSD = w.SpendUSD
-		if got != w {
+		if got = spendRow(got); !reflect.DeepEqual(got, w) {
 			t.Errorf("row %+v, want %+v", got, w)
 		}
 	}
@@ -103,19 +104,33 @@ func TestEveryOutputReportsTheDeferredRuns(t *testing.T) {
 }
 
 // The JSON fields and CSV columns of the base of #344 keep their names and positions; deferred comes
-// after them (AC-38, NFR-7). Do not update the base lists.
+// after them (AC-38, NFR-7), and the newer ones after it, each where it was released (#798 AC-13). Do not
+// update the base lists, and only append to the others.
 func TestTheExistingFieldsAndColumnsKeepTheirPlace(t *testing.T) {
 	baseTicket := []string{"number", "kind", "title", "state", "spend_usd", "budget_usd", "share", "runs", "failed"}
 	baseTotal := []string{"key", "runs", "failed", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd"}
 	baseTicketCSV := append([]string{"table"}, baseTicket...)
 	baseTotalCSV := append([]string{"table"}, baseTotal...)
+	// The fields added after #344, in their order: budget_today (#512), then those of #798, which the
+	// totals by model do not have.
+	durations := []string{"duration_s", "runs_without_duration"}
+	ticket := slices.Concat([]string{"budget_today"}, durations, []string{"opened_at", "closed_at", "time_to_close_s"})
+	causes := []string{"failed_turn_limit", "failed_timeout", "failed_job_deadline", "failed_checks", "failed_report", "failed_cannot_start", "failed_other",
+		"failed_not_recorded", "failed_older_engine", "failed_never_reported"}
 	tests := map[string]struct {
 		got, base, after []string
 	}{
-		"json ticket": {jsonKeys(t, ticketJSON{}), baseTicket, []string{"budget_today"}},
-		"json total":  {jsonKeys(t, totalJSON{}), baseTotal, nil},
-		"csv ticket":  {csvHeader(t, "ticket"), baseTicketCSV, []string{"budget_today"}},
-		"csv total":   {csvHeader(t, "agent"), baseTotalCSV, nil},
+		"json ticket":      {jsonRowKeys(t, "tickets"), baseTicket, append(slices.Clone(ticket), "failed_by_cause")},
+		"json over budget": {jsonRowKeys(t, "over_budget"), baseTicket, append(slices.Clone(ticket), "failed_by_cause")},
+		"json agent":       {jsonRowKeys(t, "by_agent"), baseTotal, durations},
+		"json workflow":    {jsonRowKeys(t, "by_workflow"), baseTotal, durations},
+		"json week":        {jsonRowKeys(t, "by_week"), baseTotal, durations},
+		"json model":       {jsonRowKeys(t, "by_model"), baseTotal, nil},
+		"csv ticket":       {csvHeader(t, "ticket"), baseTicketCSV, slices.Concat(ticket, causes)},
+		"csv agent":        {csvHeader(t, "agent"), baseTotalCSV, durations},
+		"csv workflow":     {csvHeader(t, "workflow"), baseTotalCSV, durations},
+		"csv week":         {csvHeader(t, "week"), baseTotalCSV, durations},
+		"csv model":        {csvHeader(t, "model"), baseTotalCSV, nil},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -126,14 +141,18 @@ func TestTheExistingFieldsAndColumnsKeepTheirPlace(t *testing.T) {
 	}
 }
 
-// jsonKeys is the keys of v's JSON object, in order.
-func jsonKeys(t *testing.T, v any) []string {
+// jsonRowKeys is the keys of the first row of a table in the JSON of sample, in order.
+func jsonRowKeys(t *testing.T, table string) []string {
 	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(write(t, sample(), "", "json")), &doc); err != nil {
 		t.Fatal(err)
 	}
-	dec := json.NewDecoder(bytes.NewReader(b))
+	var rows []json.RawMessage
+	if err := json.Unmarshal(doc[table], &rows); err != nil || len(rows) == 0 {
+		t.Fatalf("%s: %d rows, %v", table, len(rows), err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(rows[0]))
 	if _, err := dec.Token(); err != nil { // {
 		t.Fatal(err)
 	}
@@ -144,7 +163,8 @@ func jsonKeys(t *testing.T, v any) []string {
 			t.Fatal(err)
 		}
 		keys = append(keys, k.(string))
-		if _, err := dec.Token(); err != nil { // a scalar or null value
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
 			t.Fatal(err)
 		}
 	}

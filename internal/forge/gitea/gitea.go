@@ -251,11 +251,12 @@ type apiIssue struct {
 	State       string     `json:"state"`
 	Labels      []apiLabel `json:"labels"`
 	PullRequest *struct{}  `json:"pull_request"`
+	CreatedAt   time.Time  `json:"created_at"`
 	ClosedAt    *time.Time `json:"closed_at"`
 }
 
 func (i apiIssue) toDomain() forge.Issue {
-	out := forge.Issue{Number: i.Number, Title: i.Title, Body: i.Body, Open: i.State == "open", IsPull: i.PullRequest != nil}
+	out := forge.Issue{Number: i.Number, Title: i.Title, Body: i.Body, Open: i.State == "open", IsPull: i.PullRequest != nil, OpenedAt: i.CreatedAt.UTC()}
 	if !out.Open && i.ClosedAt != nil { // a reopened issue has no closing date, whatever the platform keeps
 		out.ClosedAt = i.ClosedAt.UTC()
 	}

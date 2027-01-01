@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -38,6 +39,12 @@ func rec(id string, ticket int64, end time.Time, cost float64) usage.Record {
 func report(r usage.Record) string { return "✅ done\n\n" + usage.Format(r) }
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+
+// spendRow is the row without its durations, dates and causes, which duration_test.go checks.
+func spendRow(r TicketRow) TicketRow {
+	r.DurationS, r.RunsWithoutDuration, r.OpenedAt, r.ClosedAt, r.FailedByCause = 0, 0, time.Time{}, time.Time{}, nil
+	return r
+}
 
 // The run of `/ai resolve-conflicts` on a pull request linked to no ticket records the pull request as
 // its ticket and no workflow: it counts for the pull request, as a ticket of its own (#420, AC-4).
@@ -167,7 +174,7 @@ func TestCollectAndAggregate(t *testing.T) {
 			t.Errorf("row %d spend %v, want %v", i, got.SpendUSD, want.SpendUSD)
 		}
 		got.SpendUSD = want.SpendUSD
-		if got != want {
+		if got = spendRow(got); !reflect.DeepEqual(got, want) {
 			t.Errorf("row %d = %+v, want %+v", i, got, want)
 		}
 	}

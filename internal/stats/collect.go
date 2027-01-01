@@ -253,7 +253,7 @@ func (c *collector) ticket(ctx context.Context, n int64, recent []item) (Ticket,
 		c.log.Warn("ticket not found: counting its runs of the period only", "issue", n, "error", err)
 		is = forge.Issue{Number: n, Title: "(not found)"}
 	}
-	t := Ticket{Number: n, Title: is.Title, Open: is.Open, Pull: is.IsPull}
+	t := Ticket{Number: n, Title: is.Title, Open: is.Open, Pull: is.IsPull, OpenedAt: is.OpenedAt, ClosedAt: is.ClosedAt}
 	if c.signals != nil {
 		t.Reviewer = c.signals.Reviewer()
 	}
@@ -280,7 +280,34 @@ func (c *collector) ticket(ctx context.Context, n int64, recent []item) (Ticket,
 		}
 	}
 	segmentStarts(t.Runs, parsed)
+	unknownDurations(t.Runs, parsed)
 	return t, nil
+}
+
+// unknownDurations marks the runs whose duration is unknown or may be incomplete (Run.UnknownDuration),
+// each once, on the record that counts as the run, whichever record of the run (usage.Run.Group) tells
+// it. runs and read are parallel, as for segmentStarts.
+func unknownDurations(runs []Run, read []usage.Run) {
+	unknown := map[string]bool{}
+	for _, u := range read {
+		if lacksTime(u) {
+			unknown[u.Group] = true
+		}
+	}
+	for i, u := range read {
+		runs[i].UnknownDuration = unknown[u.Group] && !u.Continues && !u.Refused
+	}
+}
+
+// lacksTime tells whether a record may lack the time of a call of its run: there is no readable
+// record, or the run was stopped by a time limit, or the record holds 0 seconds though an agent worked
+// (a call that ends without a result reports no figures). Every record of a run carries its cause.
+func lacksTime(u usage.Run) bool {
+	switch {
+	case u.Record == nil, u.Cause == usage.CauseTimeout, u.Cause == usage.CauseJobDeadline:
+		return true
+	}
+	return u.Record.DurationS == 0 && u.Cause != usage.CauseCannotStart
 }
 
 // counts tells whether a run reported on issue or pull request number counts for ticket n: it is on
@@ -435,6 +462,7 @@ func toRun(r usage.Run, it item, ticketWorkflow string) Run {
 		return out
 	}
 	out.Usage = rec.Usage
+	out.DurationS = rec.DurationS
 	out.Problems = rec.Problems
 	if rec.Workflow != "" {
 		out.Workflow = rec.Workflow

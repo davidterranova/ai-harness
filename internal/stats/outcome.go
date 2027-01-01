@@ -146,15 +146,17 @@ func total(by map[string]int) int {
 	return n
 }
 
-// causeKeys are the keys of FailedByCause, in the order they are shown: the causes, NotRecorded, then
-// the keys of a cause no record tells (missingCauseKeys).
-func causeKeys() []string {
+// causeKeys are the keys of FailedByCause, here and on TicketRow, in the order they are shown: the
+// causes, NotRecorded, then the keys of a cause no record tells (missingCauseKeys).
+func causeKeys() []string { return append(firstCauseKeys(), missingCauseKeys...) }
+
+// firstCauseKeys are the keys of FailedByCause before missingCauseKeys: the causes, then NotRecorded.
+func firstCauseKeys() []string {
 	out := make([]string, 0, len(usage.Causes)+3)
 	for _, c := range usage.Causes {
 		out = append(out, string(c))
 	}
-	out = append(out, NotRecorded)
-	return append(out, missingCauseKeys...)
+	return append(out, NotRecorded)
 }
 
 // missingCauseKeys are the keys of FailedByCause added after the CSV's command columns, in their
@@ -170,6 +172,34 @@ func causeKey(run Run) string {
 		return NeverReported
 	}
 	return missingKey(run.Engine)
+}
+
+// causesJSON is the failed runs by cause with every key of causeKeys, 0 included.
+func causesJSON(by map[string]int) map[string]int {
+	out := make(map[string]int, len(usage.Causes)+3)
+	for _, k := range causeKeys() {
+		out[k] = by[k]
+	}
+	return out
+}
+
+// causeColumns are the CSV columns of the given cause keys: failed_turn_limit, or failed_not_recorded
+// for "(not recorded)".
+func causeColumns(keys []string) []string {
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, "failed_"+strings.ReplaceAll(strings.Trim(k, "()"), " ", "_"))
+	}
+	return out
+}
+
+// causeCounts are the CSV cells of the given cause keys, in the order of causeColumns.
+func causeCounts(by map[string]int, keys []string) []string {
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, strconv.Itoa(by[k]))
+	}
+	return out
 }
 
 // causeCell is FailedByCause as a compact cell, "3 turn_limit · 1 checks", or "–" when no run failed.
@@ -705,15 +735,11 @@ func (o Outcome) json() outcomeJSON {
 	for c, n := range o.ByClass {
 		by[c] = n
 	}
-	byCause := make(map[string]int, len(usage.Causes)+3)
-	for _, k := range causeKeys() {
-		byCause[k] = o.FailedByCause[k]
-	}
 	return outcomeJSON{Key: o.Key, QuestionRounds: o.QuestionRounds, Questions: o.Questions, OKRounds: o.OKRounds,
 		BudgetRaises: o.BudgetRaises, BudgetAddedUSD: o.BudgetAddedUSD, BudgetRefused: o.BudgetRefused,
 		ReviewRounds: o.ReviewRounds, Approvals: o.Approvals, ReviewStops: o.ReviewStops, Grants: o.Grants,
 		GrantedRounds: o.GrantedRounds, Restarts: o.Restarts, ReviewedTickets: o.ReviewedTickets,
-		Findings: o.Findings, FindingsByClass: by, FailedRuns: o.FailedRuns, FailedByCause: byCause,
+		Findings: o.Findings, FindingsByClass: by, FailedRuns: o.FailedRuns, FailedByCause: causesJSON(o.FailedByCause),
 		Commands: o.Commands(), CommandsByVerb: countsJSON(o.CommandsByVerb), Refused: o.RefusedCommands(), RefusedByVerb: countsJSON(o.RefusedByVerb),
 		CommandTickets: o.CommandTickets, BudgetRaisesWithoutAmount: o.BudgetRaisesWithoutAmount}
 }
@@ -752,26 +778,20 @@ func (o Outcomes) csv() [][]string {
 	header := []string{"table", "key", "question_rounds", "questions", "ok_rounds", "budget_raises", "budget_added_usd", "budget_refused",
 		"review_rounds", "approvals", "review_stops", "grants", "granted_rounds", "fix_rounds", "reviewed_tickets", "blocking_findings", "findings_by_class",
 		"failed_runs"}
-	for _, c := range usage.Causes {
-		header = append(header, "failed_"+string(c))
-	}
-	header = append(header, "failed_not_recorded", "commands", "commands_by_verb", "refused_commands", "refused_by_verb", "command_tickets",
-		// Appended after the last column, so that the columns before keep their positions.
-		"failed_older_engine", "failed_never_reported", "budget_raises_without_amount")
+	header = append(header, causeColumns(firstCauseKeys())...)
+	header = append(header, "commands", "commands_by_verb", "refused_commands", "refused_by_verb", "command_tickets")
+	// Appended after the last column, so that the columns before keep their positions.
+	header = append(header, causeColumns(missingCauseKeys)...)
+	header = append(header, "budget_raises_without_amount")
 	out := [][]string{header}
 	row := func(table string, r Outcome) []string {
 		n := strconv.Itoa
 		cells := []string{table, r.Key, n(r.QuestionRounds), n(r.Questions), n(r.OKRounds), n(r.BudgetRaises), number(r.BudgetAddedUSD), n(r.BudgetRefused),
 			n(r.ReviewRounds), n(r.Approvals), n(r.ReviewStops), n(r.Grants), n(r.GrantedRounds), n(r.Restarts), n(r.ReviewedTickets),
 			n(r.Findings), r.classPairs(), n(r.FailedRuns)}
-		for _, c := range usage.Causes {
-			cells = append(cells, n(r.FailedByCause[string(c)]))
-		}
-		cells = append(cells, n(r.FailedByCause[NotRecorded]),
-			n(r.Commands()), countPairs(r.CommandsByVerb), n(r.RefusedCommands()), countPairs(r.RefusedByVerb), n(r.CommandTickets))
-		for _, k := range missingCauseKeys {
-			cells = append(cells, n(r.FailedByCause[k]))
-		}
+		cells = append(cells, causeCounts(r.FailedByCause, firstCauseKeys())...)
+		cells = append(cells, n(r.Commands()), countPairs(r.CommandsByVerb), n(r.RefusedCommands()), countPairs(r.RefusedByVerb), n(r.CommandTickets))
+		cells = append(cells, causeCounts(r.FailedByCause, missingCauseKeys)...)
 		return append(cells, n(r.BudgetRaisesWithoutAmount))
 	}
 	for _, r := range o.ByAgent {

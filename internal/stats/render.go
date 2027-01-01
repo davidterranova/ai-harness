@@ -48,14 +48,17 @@ func CheckFormat(format string) error {
 type totalTable struct {
 	by, name, title, column string
 	rows                    []Total
+	// durations is set when the rows have durations, which the JSON and CSV then hold: every table but
+	// the models'.
+	durations bool
 }
 
 func (r Report) totalTables(by string) []totalTable {
 	all := []totalTable{
-		{"agent", "by_agent", "By agent", "Agent", r.ByAgent},
-		{"model", "by_model", "By model", "Model", r.ByModel},
-		{"workflow", "by_workflow", "By workflow", "Workflow", r.ByWorkflow},
-		{"week", "by_week", "By week", "Week", r.ByWeek},
+		{"agent", "by_agent", "By agent", "Agent", r.ByAgent, true},
+		{"model", "by_model", "By model", "Model", r.ByModel, false},
+		{"workflow", "by_workflow", "By workflow", "Workflow", r.ByWorkflow, true},
+		{"week", "by_week", "By week", "Week", r.ByWeek, true},
 	}
 	var out []totalTable
 	for _, t := range all {
@@ -152,6 +155,16 @@ type ticketJSON struct {
 	// BudgetToday is set when the budget is today's, because the one in force at the ticket's last run
 	// is unknown; false for a pull request.
 	BudgetToday bool `json:"budget_today"`
+	// DurationS is unrounded, in seconds.
+	DurationS           float64 `json:"duration_s"`
+	RunsWithoutDuration int     `json:"runs_without_duration"`
+	// OpenedAt and ClosedAt are RFC 3339 in UTC, and TimeToCloseS the whole seconds between them; null
+	// when missing.
+	OpenedAt     *string `json:"opened_at"`
+	ClosedAt     *string `json:"closed_at"`
+	TimeToCloseS *int64  `json:"time_to_close_s"`
+	// FailedByCause holds every cause, as the outcomes' does; in CSV, each has its column.
+	FailedByCause map[string]int `json:"failed_by_cause"`
 }
 
 type totalJSON struct {
@@ -164,13 +177,17 @@ type totalJSON struct {
 	CacheWriteTokens int     `json:"cache_write_tokens"`
 	CostUSD          float64 `json:"cost_usd"`
 	Deferred         int     `json:"deferred"`
+	// DurationS and RunsWithoutDuration are nil, and left out, in the models' rows only.
+	DurationS           *float64 `json:"duration_s,omitempty"`
+	RunsWithoutDuration *int     `json:"runs_without_duration,omitempty"`
 }
 
 func ticketsJSON(rows []TicketRow) *[]ticketJSON {
 	out := make([]ticketJSON, 0, len(rows))
 	for _, t := range rows {
 		j := ticketJSON{Number: t.Number, Kind: "ticket", Title: t.Title, State: t.State(), SpendUSD: t.SpendUSD, Runs: t.Runs, Failed: t.Failed, Deferred: t.Deferred,
-			BudgetToday: t.BudgetToday && !t.Pull}
+			BudgetToday: t.BudgetToday && !t.Pull, DurationS: t.DurationS, RunsWithoutDuration: t.RunsWithoutDuration,
+			OpenedAt: dateJSON(t.OpenedAt), ClosedAt: dateJSON(t.ClosedAt), FailedByCause: causesJSON(t.FailedByCause)}
 		if t.Pull {
 			j.Kind = "pull"
 		} else {
@@ -180,16 +197,34 @@ func ticketsJSON(rows []TicketRow) *[]ticketJSON {
 		if share, ok := t.Share(); ok {
 			j.Share = &share
 		}
+		if d, ok := t.TimeToClose(); ok {
+			s := int64(d / time.Second)
+			j.TimeToCloseS = &s
+		}
 		out = append(out, j)
 	}
 	return &out
 }
 
-func totalsJSON(rows []Total) *[]totalJSON {
-	out := make([]totalJSON, 0, len(rows))
-	for _, t := range rows {
-		out = append(out, totalJSON{Key: t.Key, Runs: t.Runs, Failed: t.Failed, InputTokens: t.InputTokens, OutputTokens: t.OutputTokens,
-			CacheReadTokens: t.CacheReadTokens, CacheWriteTokens: t.CacheWriteTokens, CostUSD: t.CostUSD, Deferred: t.Deferred})
+// dateJSON is a date in RFC 3339 and UTC, or nil for the zero time.
+func dateJSON(at time.Time) *string {
+	if at.IsZero() {
+		return nil
+	}
+	s := at.UTC().Format(time.RFC3339)
+	return &s
+}
+
+func totalsJSON(tt totalTable) *[]totalJSON {
+	out := make([]totalJSON, 0, len(tt.rows))
+	for _, t := range tt.rows {
+		j := totalJSON{Key: t.Key, Runs: t.Runs, Failed: t.Failed, InputTokens: t.InputTokens, OutputTokens: t.OutputTokens,
+			CacheReadTokens: t.CacheReadTokens, CacheWriteTokens: t.CacheWriteTokens, CostUSD: t.CostUSD, Deferred: t.Deferred}
+		if tt.durations {
+			seconds, without := t.DurationS, t.RunsWithoutDuration
+			j.DurationS, j.RunsWithoutDuration = &seconds, &without
+		}
+		out = append(out, j)
 	}
 	return &out
 }
@@ -226,7 +261,7 @@ func writeJSON(w io.Writer, server, repo string, r Report, by string) error {
 		doc.Tickets, doc.OverBudget = ticketsJSON(r.Tickets), ticketsJSON(r.OverBudget)
 	}
 	for _, tt := range r.totalTables(by) {
-		rows := totalsJSON(tt.rows)
+		rows := totalsJSON(tt)
 		switch tt.by {
 		case "agent":
 			doc.ByAgent = rows
@@ -252,13 +287,7 @@ func writeCSV(w io.Writer, server, repo string, r Report, by string) error {
 		blocks = append(blocks, ticketsCSV("tickets", r.Tickets), ticketsCSV("over_budget", r.OverBudget))
 	}
 	for _, tt := range r.totalTables(by) {
-		// A new column goes after every existing one: scripts read them by position.
-		block := [][]string{{"table", "key", "runs", "failed", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd", "deferred"}}
-		for _, t := range tt.rows {
-			block = append(block, []string{tt.name, t.Key, strconv.Itoa(t.Runs), strconv.Itoa(t.Failed), strconv.Itoa(t.InputTokens), strconv.Itoa(t.OutputTokens),
-				strconv.Itoa(t.CacheReadTokens), strconv.Itoa(t.CacheWriteTokens), number(t.CostUSD), strconv.Itoa(t.Deferred)})
-		}
-		blocks = append(blocks, block)
+		blocks = append(blocks, totalsCSV(tt))
 	}
 	if withChallenges(by) {
 		blocks = append(blocks, r.Challenges.csv())
@@ -286,19 +315,53 @@ func writeCSV(w io.Writer, server, repo string, r Report, by string) error {
 	return cw.Error()
 }
 
+// totalsCSV is a table of totals as CSV rows, under its header. A new column goes after every existing
+// one: scripts read them by position.
+func totalsCSV(tt totalTable) [][]string {
+	header := []string{"table", "key", "runs", "failed", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd", "deferred"}
+	if tt.durations {
+		header = append(header, "duration_s", "runs_without_duration")
+	}
+	out := [][]string{header}
+	for _, t := range tt.rows {
+		cells := []string{tt.name, t.Key, strconv.Itoa(t.Runs), strconv.Itoa(t.Failed), strconv.Itoa(t.InputTokens), strconv.Itoa(t.OutputTokens),
+			strconv.Itoa(t.CacheReadTokens), strconv.Itoa(t.CacheWriteTokens), number(t.CostUSD), strconv.Itoa(t.Deferred)}
+		if tt.durations {
+			cells = append(cells, number(t.DurationS), strconv.Itoa(t.RunsWithoutDuration))
+		}
+		out = append(out, cells)
+	}
+	return out
+}
+
 func ticketsCSV(name string, rows []TicketRow) [][]string {
-	out := [][]string{{"table", "number", "kind", "title", "state", "spend_usd", "budget_usd", "share", "runs", "failed", "deferred", "budget_today"}}
+	header := []string{"table", "number", "kind", "title", "state", "spend_usd", "budget_usd", "share", "runs", "failed", "deferred", "budget_today",
+		"duration_s", "runs_without_duration", "opened_at", "closed_at", "time_to_close_s"}
+	out := [][]string{append(header, causeColumns(causeKeys())...)}
 	for _, j := range *ticketsJSON(rows) {
-		budget, share := "", ""
+		budget, share, toClose := "", "", ""
 		if j.BudgetUSD != nil {
 			budget = number(*j.BudgetUSD)
 		}
 		if j.Share != nil {
 			share = number(*j.Share)
 		}
-		out = append(out, []string{name, strconv.FormatInt(j.Number, 10), j.Kind, j.Title, j.State, number(j.SpendUSD), budget, share, strconv.Itoa(j.Runs), strconv.Itoa(j.Failed), strconv.Itoa(j.Deferred), strconv.FormatBool(j.BudgetToday)})
+		if j.TimeToCloseS != nil {
+			toClose = strconv.FormatInt(*j.TimeToCloseS, 10)
+		}
+		cells := []string{name, strconv.FormatInt(j.Number, 10), j.Kind, j.Title, j.State, number(j.SpendUSD), budget, share, strconv.Itoa(j.Runs), strconv.Itoa(j.Failed), strconv.Itoa(j.Deferred), strconv.FormatBool(j.BudgetToday),
+			number(j.DurationS), strconv.Itoa(j.RunsWithoutDuration), dateCell(j.OpenedAt), dateCell(j.ClosedAt), toClose}
+		out = append(out, append(cells, causeCounts(j.FailedByCause, causeKeys())...))
 	}
 	return out
+}
+
+// dateCell is a date of the JSON as a CSV cell, empty when missing.
+func dateCell(date *string) string {
+	if date == nil {
+		return ""
+	}
+	return *date
 }
 
 // number writes a float unrounded, with a "." decimal separator.
