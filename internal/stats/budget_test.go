@@ -201,8 +201,8 @@ func TestTodaysBudgetIsMarkedInEveryFormat(t *testing.T) {
 	}
 	cs := csvTables(t, write(t, r, "ticket", "csv"))
 	for i, want := range []string{"true", "false", "false"} {
-		if row := cs["tickets"][i]; row[len(row)-1] != want || (i == 0 && row[6] != "20") {
-			t.Errorf("csv ticket %v, want budget_today %s last", row, want)
+		if row := cs["tickets"][i]; row[11] != want || (i == 0 && row[6] != "20") {
+			t.Errorf("csv ticket %v, want budget_today %s after deferred", row, want)
 		}
 	}
 	if (TicketRow{Pull: true, BudgetToday: true}).BudgetText() != "none" {

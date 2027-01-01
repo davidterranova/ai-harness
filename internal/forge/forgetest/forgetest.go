@@ -53,7 +53,7 @@ type Fixture struct {
 	// request comment on GitHub), and the port has no call for it. Nil skips the line comments check.
 	LineComment func(t *testing.T, pull int64, path string, line int, body string)
 	// Reopen opens a closed issue again, as a person does on the platform: the port has no call for
-	// it. Nil skips the closing date of a reopened issue.
+	// it. Nil skips the opening and closing dates of a reopened issue.
 	Reopen func(t *testing.T, number int64)
 	// Admin is the same repository with the operator's administration. Nil skips the checks of
 	// Admin's operations.
@@ -85,6 +85,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		run  func(t *testing.T, f Fixture)
 	}{
 		{"issues", checkIssues},
+		{"opening date", checkOpeningDate},
 		{"closing date", checkClosingDate},
 		{"label filter", checkLabelFilter},
 		{"missing issue", checkMissingIssue},
@@ -477,6 +478,50 @@ func checkClosingDate(t *testing.T, f Fixture) {
 	must(t, f.Forge.CloseIssue(ctx, number), "close a reopened issue")
 	if at := closedAt(); at.Before(first) {
 		t.Errorf("an issue closed again has the closing date %s, before its first one %s", at, first)
+	}
+}
+
+// checkOpeningDate reads the opening date of an issue: a recent one in UTC, in the list as in the issue,
+// which closing and reopening it keep.
+func checkOpeningDate(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	created := newIssue(t, f)
+	openedAt := func() time.Time {
+		t.Helper()
+		is, err := f.Forge.GetIssue(ctx, created.Number)
+		must(t, err, "get issue")
+		return is.OpenedAt
+	}
+	first := openedAt()
+	// An hour covers the difference between a live platform's clock and this one.
+	if first.Location() != time.UTC || time.Since(first).Abs() > time.Hour {
+		t.Errorf("opening date %s of an issue created now, want a recent one in UTC", first)
+	}
+	if !created.OpenedAt.Equal(first) {
+		t.Errorf("the created issue has the opening date %s, want %s", created.OpenedAt, first)
+	}
+	inList := func(open bool) func() bool {
+		return func() bool {
+			all, err := f.Forge.ListIssues(ctx, forge.ListFilter{Open: open})
+			must(t, err, "list issues")
+			return slices.ContainsFunc(all, func(is forge.Issue) bool { return is.Number == created.Number && is.OpenedAt.Equal(first) })
+		}
+	}
+	eventually(t, "the list of open issues gives the opening date", inList(true))
+
+	must(t, f.Forge.CloseIssue(ctx, created.Number), "close issue")
+	if at := openedAt(); !at.Equal(first) {
+		t.Errorf("closing an issue moved its opening date from %s to %s", first, at)
+	}
+	eventually(t, "the list of closed issues gives the opening date", inList(false))
+
+	if f.Reopen == nil {
+		t.Log("no way to reopen an issue: the opening date of a reopened one is not checked")
+		return
+	}
+	f.Reopen(t, created.Number)
+	if at := openedAt(); !at.Equal(first) {
+		t.Errorf("reopening an issue moved its opening date from %s to %s", first, at)
 	}
 }
 

@@ -143,6 +143,12 @@ func TestTheFormatsCarryTheSameRowsAndNumbers(t *testing.T) {
 			j, c := js[name][i], cs[name][i]
 			want := []string{name, row.Key, strconv.Itoa(row.Runs), strconv.Itoa(row.Failed), strconv.Itoa(row.InputTokens), strconv.Itoa(row.OutputTokens),
 				strconv.Itoa(row.CacheReadTokens), strconv.Itoa(row.CacheWriteTokens), strconv.FormatFloat(row.CostUSD, 'f', -1, 64), strconv.Itoa(row.Deferred)}
+			if name != "by_model" {
+				want = append(want, strconv.FormatFloat(row.DurationS, 'f', -1, 64), strconv.Itoa(row.RunsWithoutDuration))
+				if j["duration_s"] != row.DurationS || j["runs_without_duration"] != float64(row.RunsWithoutDuration) {
+					t.Errorf("%s json row %v, want the durations of %+v", name, j, row)
+				}
+			}
 			if strings.Join(c, ",") != strings.Join(want, ",") {
 				t.Errorf("%s csv row %v, want %v", name, c, want)
 			}

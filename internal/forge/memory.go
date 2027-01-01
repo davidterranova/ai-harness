@@ -215,6 +215,13 @@ type memIssue struct {
 	updated time.Time
 }
 
+// newMemIssue is the issue, opened now by the real clock, as setOpen closes it.
+func newMemIssue(is Issue) *memIssue {
+	now := time.Now()
+	is.Open, is.OpenedAt = true, now.UTC()
+	return &memIssue{Issue: is, updated: now}
+}
+
 // setOpen opens or closes the issue now. Closing a closed issue keeps its closing date, and opening
 // one clears it. The caller holds the forge's lock.
 func (is *memIssue) setOpen(open bool) {
@@ -261,7 +268,7 @@ func (m *Memory) actor() string {
 func (m *Memory) AddIssue(number int64, open bool, labels ...string) Issue {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	is := &memIssue{Issue: Issue{Number: number, Title: fmt.Sprintf("issue %d", number), Open: true}, updated: time.Now()}
+	is := newMemIssue(Issue{Number: number, Title: fmt.Sprintf("issue %d", number)})
 	is.setOpen(open)
 	for _, name := range labels {
 		if _, ok := m.labels[name]; !ok {
@@ -279,6 +286,14 @@ func (m *Memory) SetOpen(number int64, open bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.issues[number].setOpen(open)
+}
+
+// SetOpened sets when an issue was created, as for an issue made before the test started; the zero time
+// is a platform that gives no date.
+func (m *Memory) SetOpened(number int64, at time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.issues[number].OpenedAt = at.UTC()
 }
 
 // SetClosed closes an issue as of the given time, which its last update may follow.
@@ -363,7 +378,7 @@ func (m *Memory) CreateIssue(_ context.Context, title, body string, labels []str
 		number = max(number, pr.Number)
 	}
 	number++
-	is := &memIssue{Issue: Issue{Number: number, Title: title, Body: body, Open: true}, updated: time.Now()}
+	is := newMemIssue(Issue{Number: number, Title: title, Body: body})
 	m.issues[number] = is
 	if err := m.addLabels(is, labels); err != nil {
 		return Issue{}, err
@@ -844,7 +859,7 @@ func (m *Memory) addPull(pr PullRequest) PullRequest {
 	pr.URL = fmt.Sprintf("https://git/pulls/%d", pr.Number)
 	m.Pulls = append(m.Pulls, pr)
 	// A pull request is also an issue with the same number, as in Gitea.
-	m.issues[pr.Number] = &memIssue{Issue: Issue{Number: pr.Number, Title: pr.Title, Body: pr.Body, Open: true, IsPull: true}, updated: time.Now()}
+	m.issues[pr.Number] = newMemIssue(Issue{Number: pr.Number, Title: pr.Title, Body: pr.Body, IsPull: true})
 	return pr
 }
 

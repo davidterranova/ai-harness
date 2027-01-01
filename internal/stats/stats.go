@@ -76,6 +76,11 @@ type Run struct {
 	// a cost, under the model NotRecorded.
 	Usage  usage.Usage
 	Models []usage.Model
+	// DurationS is the time the agent worked that the record holds, in seconds; 0 without a record.
+	// UnknownDuration is set when the run's time is unknown or may be incomplete (unknownDurations),
+	// only on the record that counts as the run (the one without Continues).
+	DurationS       float64
+	UnknownDuration bool
 	// Problems are the harness problems the run reported (usage.Record.Problems); empty for most runs.
 	Problems []string
 	// Place is where the run is recorded: the comment, review or line comment that reports it.
@@ -94,6 +99,8 @@ type Ticket struct {
 	Open   bool
 	// Pull is set for a pull request linked to no ticket: it has no budget.
 	Pull bool
+	// OpenedAt and ClosedAt are the issue's (forge.Issue); both are zero for a ticket not found.
+	OpenedAt, ClosedAt time.Time
 	// Budget is the ticket's budget as the budget check resolves it today; 0 means no limit. The
 	// tables show the budget in force at the ticket's last run, and this one only when that is unknown.
 	Budget float64
@@ -109,8 +116,8 @@ type Ticket struct {
 type Report struct {
 	// From and To bound the period, both included.
 	From, To time.Time
-	// Tickets has a row for each ticket with a run in the period, by number. Its spend, runs and
-	// failed runs are over the ticket's whole life, as the budget check counts them.
+	// Tickets has a row for each ticket with a run in the period, by number. Its spend, runs, failed
+	// runs and durations are over the ticket's whole life, as the budget check counts them.
 	Tickets []TicketRow
 	// OverBudget holds the open tickets of Tickets whose spend is at or over their budget.
 	OverBudget []TicketRow
@@ -150,6 +157,23 @@ type TicketRow struct {
 	Runs        int
 	Failed      int
 	Deferred    int
+	// DurationS is the time the records of the runs hold, in seconds, and RunsWithoutDuration the runs
+	// whose time is unknown or may be incomplete (Run.UnknownDuration).
+	DurationS           float64
+	RunsWithoutDuration int
+	// OpenedAt and ClosedAt are in UTC; zero when missing (Ticket).
+	OpenedAt, ClosedAt time.Time
+	// FailedByCause are the failed runs by cause (causeKey); they add up to Failed.
+	FailedByCause map[string]int
+}
+
+// TimeToClose is the time from the opening of the ticket to its last closing, between the two dates to
+// the second, as they are written; false when either is missing.
+func (t TicketRow) TimeToClose() (time.Duration, bool) {
+	if t.OpenedAt.IsZero() || t.ClosedAt.IsZero() {
+		return 0, false
+	}
+	return t.ClosedAt.Truncate(time.Second).Sub(t.OpenedAt.Truncate(time.Second)), true
 }
 
 // Share is the part of its budget the ticket has spent, and false when it has no limit (a budget of
@@ -216,6 +240,10 @@ type Total struct {
 	Key                    string
 	Runs, Failed, Deferred int
 	usage.Usage
+	// DurationS and RunsWithoutDuration are as on TicketRow, for the runs of the period; zero in the
+	// totals by model, as a record has one duration for all its models.
+	DurationS           float64
+	RunsWithoutDuration int
 }
 
 // Week is the ISO 8601 week of a time, in UTC: 2026-W51.
@@ -226,14 +254,14 @@ func Week(t time.Time) string {
 
 // Aggregate adds up the runs of the tickets: a row for each ticket with a run from from to to, and
 // the totals of the runs in that period. A run with several models counts once under each of them. A
-// record that continues a run (Run.Continues) adds its usage but is not another run. A run refused at
-// the budget (Run.Refused) is no run: it counts only in Report.Refused, and places its ticket in the
-// period, so that the ticket keeps its row (with 0 runs when it had no other).
+// record that continues a run (Run.Continues) adds its usage and its duration but is not another run. A
+// run refused at the budget (Run.Refused) is no run: it counts only in Report.Refused, and places its
+// ticket in the period, so that the ticket keeps its row (with 0 runs when it had no other).
 func Aggregate(tickets []Ticket, from, to time.Time) Report {
 	r := Report{From: from, To: to}
 	agents, models, workflows, weeks := totals{}, totals{}, totals{}, totals{}
 	for _, t := range tickets {
-		row := TicketRow{Number: t.Number, Title: t.Title, Open: t.Open, Pull: t.Pull}
+		row := TicketRow{Number: t.Number, Title: t.Title, Open: t.Open, Pull: t.Pull, OpenedAt: t.OpenedAt, ClosedAt: t.ClosedAt}
 		row.BudgetUSD, row.BudgetToday = rowBudget(t)
 		inPeriod := false
 		for _, run := range t.Runs {
@@ -248,10 +276,15 @@ func Aggregate(tickets []Ticket, from, to time.Time) Report {
 				continue
 			}
 			row.SpendUSD += run.Usage.CostUSD
+			row.DurationS += run.DurationS
+			if run.UnknownDuration {
+				row.RunsWithoutDuration++
+			}
 			if !run.Continues {
 				row.Runs++
 				if run.Failed {
 					row.Failed++
+					row.FailedByCause = addClass(row.FailedByCause, causeKey(run), 1)
 				}
 				if run.Deferred {
 					row.Deferred++
@@ -261,9 +294,9 @@ func Aggregate(tickets []Ticket, from, to time.Time) Report {
 				continue
 			}
 			inPeriod = true
-			agents.add(run.Agent, run, run.Usage)
-			workflows.add(run.Workflow, run, run.Usage)
-			weeks.add(Week(run.At), run, run.Usage)
+			agents.addWhole(run.Agent, run)
+			workflows.addWhole(run.Workflow, run)
+			weeks.addWhole(Week(run.At), run)
 			for _, m := range run.Models {
 				models.add(m.Model, run, m.Usage)
 			}
@@ -310,6 +343,18 @@ func (ts totals) add(key string, run Run, u usage.Usage) {
 		}
 	}
 	t.Usage = t.Add(u)
+	ts[key] = t
+}
+
+// addWhole counts run under key with its whole usage and its duration, which has no split by model.
+func (ts totals) addWhole(key string, run Run) {
+	ts.add(key, run, run.Usage)
+	key = rowKey(key)
+	t := ts[key]
+	t.DurationS += run.DurationS
+	if run.UnknownDuration {
+		t.RunsWithoutDuration++
+	}
 	ts[key] = t
 }
 

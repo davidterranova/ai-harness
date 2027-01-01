@@ -291,6 +291,35 @@ func TestTheFindingsNeedNoOtherRequest(t *testing.T) {
 	}
 }
 
+// TestStatsMakesTheRequestsOfV0250: the durations, dates and causes need no request beyond the ones of
+// v0.25.0 (#798 AC-14). Do not extend the list for a new figure of the report.
+func TestStatsMakesTheRequestsOfV0250(t *testing.T) {
+	want := []string{
+		"GET /api/v1/user",
+		"GET /api/v1/repos/o/r",
+		"GET /api/v1/repos/o/r/contents/.ai-harness/project.yaml?ref=main",
+		"GET /api/v1/repos/o/r/pulls?limit=50&page=1&state=open",
+		"GET /api/v1/repos/o/r/pulls?limit=50&page=1&state=closed",
+		"GET /api/v1/repos/o/r/issues/comments?limit=50&page=1&since=2026-12-14T00%3A00%3A00Z",
+		"GET /api/v1/repos/o/r/pulls/9/reviews?limit=50&page=1",
+		"GET /api/v1/repos/o/r/pulls/9/reviews/7/comments",
+		"GET /api/v1/repos/o/r/issues/4",
+		"GET /api/v1/repos/o/r/issues/4/comments?limit=50&page=1",
+		"GET /api/v1/repos/o/r/issues/9/comments?limit=50&page=1",
+		"GET /api/v1/repos/o/r/pulls/9/reviews?limit=50&page=1",
+	}
+	srv := newStatsServer(t, "requirement")
+	for _, format := range stats.Formats {
+		_, got, err := srv.stats(t, "--format", format)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: requests\n%s\nwant\n%s", format, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+}
+
 // TestStatsHelpDescribesTheFindings: the help names --class, and says that an empty --by leaves the
 // listing out (#754 AC-13).
 func TestStatsHelpDescribesTheFindings(t *testing.T) {
