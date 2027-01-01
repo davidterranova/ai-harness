@@ -230,26 +230,34 @@ func (m *mergePass) ticket(ctx context.Context, is forge.Issue, w workflow.Workf
 // ignoredAbove reports whether a ticket above the given one, up to the top of its tree, is marked
 // harness/ignore: nothing in an ignored ticket's tree is merged into, whichever merge starts the pass.
 func (p PartsDone) ignoredAbove(ctx context.Context, ticket int64) (bool, error) {
+	above, err := p.ignoredTicket(ctx, ticket)
+	if above != 0 {
+		p.log().Info("nothing is merged in the ticket's tree: a ticket above is ignored", "issue", ticket, "ignored", above)
+	}
+	return above != 0, err
+}
+
+// ignoredTicket is the ticket that ignoredAbove finds, 0 for none.
+func (p PartsDone) ignoredTicket(ctx context.Context, ticket int64) (int64, error) {
 	seen := map[int64]bool{ticket: true}
 	for n := ticket; ; {
 		parent, err := p.T.PartOf(ctx, n)
 		if errors.Is(err, forge.ErrNotFound) {
-			return false, nil
+			return 0, nil
 		}
 		if err != nil {
-			return false, fmt.Errorf("parent of #%d: %w", n, err)
+			return 0, fmt.Errorf("parent of #%d: %w", n, err)
 		}
 		if seen[parent] {
-			return false, nil
+			return 0, nil
 		}
 		seen[parent] = true
 		is, err := p.T.GetIssue(ctx, parent)
 		if err != nil {
-			return false, fmt.Errorf("get issue #%d: %w", parent, err)
+			return 0, fmt.Errorf("get issue #%d: %w", parent, err)
 		}
 		if is.HasLabel(labelIgnore) {
-			p.log().Info("nothing is merged in the ticket's tree: a ticket above is ignored", "issue", ticket, "ignored", parent)
-			return true, nil
+			return parent, nil
 		}
 		n = parent
 	}

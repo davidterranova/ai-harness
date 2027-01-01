@@ -439,9 +439,9 @@ const reviewStopAdvice = "the review round cap was reached. Grant more rounds, m
 // expected is the step the ticket's labels and state call for: plain lines, and the keys of its
 // commands, by the first rule of FR-2 of #603 that applies. Whose turn it is comes from the rule
 // the label needs/you follows (standingOf): an ai/* label that waits for a person comes before the others.
-// Where that takes a fact the block has not, in a state with an agent, the block follows the label itself,
-// which the rule set with the facts (TD-6 of #715). Before the work starts, open blockers come before the
-// state (TD-4 of #744).
+// Where that takes a fact the block has not, a state with an agent follows the label itself, which the rule
+// set with the facts (TD-6 of #715), and review follows the rule's whole answer (TD-1 of #810). Before the
+// work starts, open blockers come before the state (TD-4 of #744).
 func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, label string) {
 	stand := standingOf(t.Open, t.Labels, t.Workflow, t.State)
 	for _, r := range labelRules {
@@ -467,8 +467,11 @@ func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, l
 	switch {
 	case t.waitsForBlockers():
 		return []string{t.blockedStep()}, nil, ""
-	case (stand == standAgent || stand == standReview) && !t.has(LabelNeedsYou):
-		return []string{t.waitStep()}, nil, ""
+	case stand == standReview:
+		plain, keys = t.reviewSteps()
+		return plain, keys, ""
+	case stand == standAgent && !t.has(LabelNeedsYou):
+		return []string{nothingToDoStep}, nil, ""
 	case stand == standAgent && t.plans():
 		if _, ok := acc["approve"]; ok {
 			return nil, []string{"approve", "fix"}, ""
@@ -477,8 +480,6 @@ func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, l
 			return nil, []string{"move:" + workflow.VerbDesign, "fix"}, ""
 		}
 		return nil, []string{"fix", "retry"}, ""
-	case stand == standReview:
-		return t.reviewSteps(), []string{"fix"}, ""
 	case stand == standSplit:
 		return []string{"Wait for the parts: the ticket closes, or moves on, by itself once they are done."}, []string{"start-split"}, ""
 	}
@@ -494,19 +495,8 @@ func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, l
 	return nil, keys, ""
 }
 
-// engineMergeStep is the merge step of a part whose pull request the engine merges (FR-19 of #688).
-const engineMergeStep = "Wait: 🤖 under `auto`, the engine merges the pull request by itself once its conditions hold (the reviewer approved its head, no person requests changes, CI passed, no CI patch waits, and it merges cleanly)."
-
 // nothingToDoStep is the step of a ticket in a state with an agent that does not wait for a person.
 const nothingToDoStep = "Wait: there is nothing for you to do for now. When your turn comes, the ticket gets the label `needs/you`, and this section names your step."
-
-// waitStep is the step of a ticket in a state with an agent, without the label needs/you.
-func (t Ticket) waitStep() string {
-	if ReviewsWork(t.Workflow, t.State) && t.Autonomy != nil && t.Autonomy.EngineMerges {
-		return t.mergeStep(engineMergeStep)
-	}
-	return nothingToDoStep
-}
 
 // mergeStep is a step that ends with the merge of the pull request, with its outcome.
 func (t Ticket) mergeStep(step string) string {
@@ -516,9 +506,9 @@ func (t Ticket) mergeStep(step string) string {
 	return step
 }
 
-// reviewSteps are the steps of rule 7, for a person: the CI patches and the opt-in suites the block lists
-// come before the merge (AC-30 of #603); their commands keep their own sections below (A-10).
-func (t Ticket) reviewSteps() []string {
+// listedSteps are the steps for the CI patches and the opt-in suites the block lists, which come before the
+// merge (AC-30 of #603); their commands keep their own sections below (A-10).
+func (t Ticket) listedSteps() []string {
 	var out []string
 	for _, p := range t.Patches {
 		if p.Digest != "" {
@@ -528,7 +518,7 @@ func (t Ticket) reviewSteps() []string {
 	for _, s := range t.Suites {
 		out = append(out, fmt.Sprintf("Run the opt-in suite `%s` first: then `/ai tests-run %s`, or `/ai dismiss-tests %s <reason>` (see below).", s.Name, s.Name, s.Name))
 	}
-	return append(out, t.mergeStep("Merge the pull request."))
+	return out
 }
 
 // migrateLine names `/ai migrate`, which is rare, once, without listing it (FR-11 of #603).

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -43,6 +44,17 @@ type NextActions struct {
 	Facts nextactions.Facts
 	// Synced, when set, is told each ticket Sync works on.
 	Synced func(ticket int64)
+	// Answers, when set, gets the answer of each Sync, which the block of a comment is then built from.
+	Answers map[int64]nextactions.Answer
+	// Now is the clock that dates what holds a ticket, time.Now when nil.
+	Now func() time.Time
+}
+
+func (n NextActions) now() time.Time {
+	if n.Now == nil {
+		return time.Now()
+	}
+	return n.Now()
 }
 
 func (n NextActions) log() *slog.Logger {
@@ -143,24 +155,28 @@ func readApproval(ctx context.Context, read func(context.Context, forge.Issue) (
 }
 
 // Block is the block for a ticket as it is in the issue (see ticket). It is the block of a comment: it names
-// the state it was built for (FR-13 of #603).
+// the state it was built for (FR-13 of #603), and takes the answer of the sync before it (Answers).
 func (n NextActions) Block(ctx context.Context, t Forge, is forge.Issue, name int64, closed bool) (string, bool) {
 	tk, ok := n.ticket(ctx, t, n.pulls(t), is, name, closed)
 	if !ok {
 		return "", false
 	}
 	tk.InComment = true
+	if a, ok := n.Answers[is.Number]; ok {
+		tk.Answer = &a
+	}
 	return nextactions.Build(tk), true
 }
 
 // Sync brings the label needs/you of a ticket, then the block of its description and of the descriptions
-// of its pull requests, up to date. A problem is logged and never fails the caller: a later sync or the
+// of its pull requests, up to date, both from one answer of the rule (TD-1 of #810). A problem is logged and never fails the caller: a later sync or the
 // reconcile tries again.
 func (n NextActions) Sync(ctx context.Context, t Forge, number int64) {
 	if n.Synced != nil {
 		n.Synced(number)
 	}
-	n.SettleNeedsYou(ctx, t, number)
+	answer := n.SettleNeedsYou(ctx, t, number)
+	now := n.now()
 	var state string
 	var read *nextactions.Ticket
 	pulls := n.pulls(t)
@@ -169,13 +185,20 @@ func (n NextActions) Sync(ctx context.Context, t Forge, number int64) {
 			state = st.ID
 		}
 		tk, ok := n.ticket(ctx, t, pulls, is, 0, false)
-		if ok && !is.HasLabel(labelIgnore) {
-			read = &tk
-		}
 		if !ok {
 			return "", false
 		}
-		return nextactions.Build(tk), true
+		if answer != nil {
+			dated := answer.Dated(is.Body, now)
+			tk.Answer = &dated
+			if n.Answers != nil {
+				n.Answers[number] = dated
+			}
+		}
+		if !is.HasLabel(labelIgnore) {
+			read = &tk
+		}
+		return nextactions.BuildDescription(tk, is.Body), true
 	})
 	switch {
 	case errors.Is(err, nextactions.ErrMarkers):
@@ -196,7 +219,10 @@ func (s *Service) next() (NextActions, bool) {
 	if s.States == nil {
 		return NextActions{}, false
 	}
-	return NextActions{Catalog: s.States.Catalog, Enabled: s.States.Project.Enabled, Plans: s.Agents.Plans, Bot: s.Bot, Log: s.Log, Autonomy: s.TicketAutonomy, Approval: s.ApprovalRoute, OptIn: s.States.Project.OptInTests,
+	if s.answers == nil {
+		s.answers = map[int64]nextactions.Answer{}
+	}
+	return NextActions{Answers: s.answers, Now: s.now, Catalog: s.States.Catalog, Enabled: s.States.Project.Enabled, Plans: s.Agents.Plans, Bot: s.Bot, Log: s.Log, Autonomy: s.TicketAutonomy, Approval: s.ApprovalRoute, OptIn: s.States.Project.OptInTests,
 		Facts: s.TurnFacts(s.LabelJobs || !s.NoAgentsJob), Synced: s.changed}, true
 }
 

@@ -245,6 +245,11 @@ type ciOutcome struct {
 	failed []forge.Run
 	ended  bool
 	noRun  bool
+	// running, cancelled and other are the latest runs that go on, that were cancelled, and that ended with
+	// another result that is no pass, newest first (holds.go).
+	running, cancelled, other []forge.Run
+	// refused says that the platform refused to list the runs, which only holdReader sets.
+	refused bool
 }
 
 // ciVerdict reads the runs of a commit: the latest run of each workflow, the engine's own left out
@@ -258,10 +263,13 @@ func ciVerdict(runs []forge.Run) ciOutcome {
 		switch {
 		case !r.Ended():
 			v.ended, passed = false, false
+			v.running = append(v.running, r)
 		case failedConclusion(r.Conclusion):
 			v.failed = append(v.failed, r)
+		case r.Conclusion == forge.RunCancelled:
+			v.cancelled, passed = append(v.cancelled, r), false
 		case !passedConclusion(r.Conclusion):
-			passed = false
+			v.other, passed = append(v.other, r), false
 		}
 	}
 	switch {

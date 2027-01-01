@@ -143,7 +143,10 @@ type Service struct {
 	// Paused is the global kill switch (the HARNESS_PAUSED Actions variable, set on the repository
 	// or its organisation): no agent starts, and commands other than `/ai stop` are declined.
 	Paused bool
-	Log    *slog.Logger
+	// KillSwitch is what this job knows of the same variable, for the expected next step of a ticket, which
+	// names it only when it is on (holds.go). It holds nothing by itself.
+	KillSwitch KillSwitch
+	Log        *slog.Logger
 	// TempDir is where a run writes the full texts of its tasks' cut parts (#466), or /tmp when it lies
 	// inside Dir; the system's temporary directory when empty.
 	TempDir string
@@ -211,6 +214,9 @@ type Service struct {
 	retried map[int64]bool
 	// changedTickets holds the tickets whose state, ai/* label or block this job wrote (SettleTickets).
 	changedTickets map[int64]bool
+	// answers holds the answer on who acts next of the last sync of each ticket, for the block of the comment
+	// that follows it (NextActions.Answers). A change of the ticket takes its answer out.
+	answers map[int64]nextactions.Answer
 	// holds are the tickets whose ai/working this job's run set. released holds those it took the label off
 	// where no job starts for that, and heldCommands those with a deferred command due: RunOpened starts what
 	// they held (release). heldLogged are the held runs logged so far (logHeld).

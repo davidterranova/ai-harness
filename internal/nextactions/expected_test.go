@@ -94,7 +94,7 @@ func TestBlockOverTheCatalog(t *testing.T) {
 					ls = []string{label}
 				}
 				t.Run(ref.String()+"/"+st.ID+"/"+label, func(t *testing.T) {
-					got := Build(Ticket{Workflow: w, State: st, Open: true, Labels: ls, Plans: planner, Autonomy: &Autonomy{Level: "auto"}})
+					got := Build(Ticket{Workflow: w, State: st, Open: true, Labels: ls, Answer: &Answer{Turn: TurnPerson}, Plans: planner, Autonomy: &Autonomy{Level: "auto"}})
 					expected, _ := sections(t, got)
 					first := strings.SplitN(strings.TrimPrefix(expected, "**Expected next step:**\n\n"), "\n", 2)[0]
 					if want := wantExpected(w, st, label); !strings.Contains(first, want) {
@@ -265,7 +265,7 @@ func TestBlockNamedCases(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w, st := catState(t, tc.ref, tc.state)
 			// The steps of a ticket that waits for a person; TestTheBlockFollowsTheLabel has the others.
-			tk := Ticket{Workflow: w, State: st, Open: true, Labels: append([]string{LabelNeedsYou}, tc.labels...), Plans: planner, Autonomy: tc.autonomy, Blocked: Blocked{By: tc.waits}}
+			tk := Ticket{Workflow: w, State: st, Open: true, Labels: append([]string{LabelNeedsYou}, tc.labels...), Answer: &Answer{Turn: TurnPerson}, Plans: planner, Autonomy: tc.autonomy, Blocked: Blocked{By: tc.waits}}
 			if tc.approval != nil {
 				tk.Approval = tc.approval(w)
 			}
@@ -315,14 +315,26 @@ func TestEngineMoveOutOfUX(t *testing.T) {
 	}
 }
 
-// AC-30 of #603: a review whose pull request has a CI patch puts its /ai apply-ci before the merge.
+// AC-30 of #603, FR-8 and FR-9 of #821: on a pull request with a CI patch, the block keeps the line of the
+// patch, adds none for the hold of that kind, and does not say to merge. Another hold has its line after it.
 func TestReviewExpectsThePatchBeforeTheMerge(t *testing.T) {
 	w, st := catState(t, workflow.Ref{Name: "feature", Version: 11}, "in-review")
-	b := Build(Ticket{Workflow: w, State: st, Open: true, Labels: []string{LabelNeedsYou}, Plans: planner, Patches: []Patch{{Digest: "abcdef123456", Files: []string{"ci.yaml"}, Where: "the description"}}})
-	e, _ := sections(t, b)
-	apply, merge := strings.Index(e, "`/ai apply-ci abcdef123456`"), strings.Index(e, "Merge the pull request")
-	if apply < 0 || merge < apply {
-		t.Errorf("expected section:\n%s", e)
+	for name, tt := range map[string]struct {
+		hold  *Hold
+		lines int
+	}{
+		"the patch":     {&Hold{Kind: HoldPatch, Names: HoldNames{Digest: "abcdef123456"}}, 1},
+		"a draft first": {&Hold{Kind: HoldDraft}, 2},
+		"no hold read":  {nil, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := Build(Ticket{Workflow: w, State: st, Open: true, Labels: []string{LabelNeedsYou}, Plans: planner, Answer: &Answer{Turn: TurnPerson, Hold: tt.hold},
+				Patches: []Patch{{Digest: "abcdef123456", Files: []string{"ci.yaml"}, Where: "the description"}}})
+			e, _ := sections(t, b)
+			if !strings.Contains(e, "- Apply the CI patch first: `/ai apply-ci abcdef123456`") || strings.Contains(e, "Merge the pull request") || strings.Count(e, "\n- ") != tt.lines {
+				t.Errorf("expected section:\n%s", e)
+			}
+		})
 	}
 }
 

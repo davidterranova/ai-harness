@@ -263,18 +263,21 @@ func (s *Service) grantedCap(ticket int64, n int) int {
 // neutralise breaks the engine's markers that count, the usage record, the review count, the stop at
 // the cap, the deferral, the refusal, the CI handoff's applied and dismissed markers, the opt-in
 // suites' records (optin.MarkerRe), the head and CI-fix records (#557), the marks of the comments on a
-// part's merge (#695), and the record and the statement of unfinished work (#724), in text an agent or a
-// person wrote, before the engine posts it. It keeps the text readable: "ai-harness:usage" becomes
-// "ai-harness: usage".
+// part's merge (#695), the record and the statement of unfinished work (#724), and the line that keeps when
+// a hold began (#821), in text an agent or a person wrote, before the engine posts it. It keeps the text
+// readable: "ai-harness:usage" becomes "ai-harness: usage".
 func neutralise(text string) string {
 	text = usage.Neutralise(text)
-	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused, anyCIMark, optin.MarkerRe, anyHeadOrCIFix, anyMergeMark, anyUnfinished} {
+	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused, anyCIMark, optin.MarkerRe, anyHeadOrCIFix, anyMergeMark, anyUnfinished, anyHold} {
 		text = re.ReplaceAllStringFunc(text, func(m string) string {
 			return m[:len("ai-harness:")] + " " + m[len("ai-harness:"):]
 		})
 	}
 	return text
 }
+
+// anyHold finds the line that keeps when a hold began (nextactions.Answer.Dated), which only the engine writes.
+var anyHold = regexp.MustCompile(`(?i)ai-harness:hold\b`)
 
 // anyDeferral finds the deferral markers, which only the engine writes.
 var anyDeferral = regexp.MustCompile(`(?i)ai-harness:deferred`)

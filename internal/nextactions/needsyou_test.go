@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"slices"
 	"strings"
@@ -26,6 +27,23 @@ type fakeFacts struct {
 	blockers           []int64
 	blockersErr        error
 	asked              []string
+	holds              []Hold
+	holdsErr           error // comes after holds
+	seen               Seen
+}
+
+func (f *fakeFacts) Holds(_ context.Context, _ forge.Issue, seen Seen) iter.Seq2[Hold, error] {
+	f.seen = seen
+	return func(yield func(Hold, error) bool) {
+		for _, h := range f.holds {
+			if !yield(h, nil) {
+				return
+			}
+		}
+		if f.holdsErr != nil {
+			yield(Hold{}, f.holdsErr)
+		}
+	}
 }
 
 func (f *fakeFacts) OpenBlockers(context.Context, int64) ([]int64, error) {
@@ -97,7 +115,8 @@ func TestWhoseTurnOverTheCatalog(t *testing.T) {
 							want = TurnOther
 						}
 						facts := &fakeFacts{blockers: blockers}
-						got, reason, err := whoseTurn(context.Background(), is, w, st, facts)
+						a, err := whoseTurn(context.Background(), is, w, st, facts)
+						got, reason := a.Turn, a.Reason
 						if err != nil || got != want || reason == "" {
 							t.Errorf("whoseTurn = %v, %q, %v; want %v", got, reason, err, want)
 						}
@@ -145,9 +164,9 @@ func TestWhoseTurnReadsTheFacts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			st, _ := w.StateByID(tt.state)
 			is := forge.Issue{Number: 4, Open: !tt.closed, Labels: tt.labels}
-			got, _, err := whoseTurn(context.Background(), is, w, st, tt.facts)
-			if got != tt.want || (err != nil) != tt.wantErr {
-				t.Errorf("whoseTurn = %v, %v; want %v, error %t", got, err, tt.want, tt.wantErr)
+			got, err := whoseTurn(context.Background(), is, w, st, tt.facts)
+			if got.Turn != tt.want || (err != nil) != tt.wantErr {
+				t.Errorf("whoseTurn = %+v, %v; want %v, error %t", got, err, tt.want, tt.wantErr)
 			}
 		})
 	}
@@ -180,7 +199,8 @@ func TestWhoseTurnInReview(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			facts := tt.facts
 			facts.pull = true
-			got, reason, err := whoseTurn(context.Background(), forge.Issue{Number: 4, Open: true}, w, st, &facts)
+			a, err := whoseTurn(context.Background(), forge.Issue{Number: 4, Open: true}, w, st, &facts)
+			got, reason := a.Turn, a.Reason
 			if got != tt.want || (err != nil) != tt.fails || (reason == "") != tt.fails {
 				t.Errorf("whoseTurn = %v, %q, %v; want %v, error %t", got, reason, err, tt.want, tt.fails)
 			}
@@ -232,14 +252,15 @@ func TestTheLabelAndTheBlockAgreeOverTheCatalog(t *testing.T) {
 						if label != "" {
 							is.Labels = append(is.Labels, label)
 						}
-						turn, _, err := whoseTurn(ctx, is, w, st, &f)
+						answer, err := whoseTurn(ctx, is, w, st, &f)
+						turn := answer.Turn
 						if err != nil || turn == TurnUnknown {
 							t.Fatalf("%s/%s/%s/%s: whoseTurn = %v, %v", w.Ref(), st.ID, label, name, turn, err)
 						}
 						if turn == TurnPerson {
 							is.Labels = append(is.Labels, LabelNeedsYou)
 						}
-						expected, _ := sections(t, Build(Ticket{Workflow: w, State: st, Open: true, Labels: is.Labels, Plans: planner, Autonomy: &Autonomy{Level: "auto", EngineMerges: merges}, Blocked: Blocked{By: f.blockers}}))
+						expected, _ := sections(t, Build(Ticket{Workflow: w, State: st, Open: true, Labels: is.Labels, Answer: &answer, Plans: planner, Autonomy: &Autonomy{Level: "auto", EngineMerges: merges}, Blocked: Blocked{By: f.blockers}}))
 						queue := label == "" && standingOf(true, is.Labels, w, st) == standQueue
 						if person := namesPersonsStep(expected); person != (turn == TurnPerson) && !queue {
 							t.Errorf("%s/%s/%s/%s, engine merges %t: label %t, but the block says:\n%s", w.Ref(), st.ID, label, name, merges, turn == TurnPerson, expected)
@@ -263,30 +284,27 @@ func TestTheBlockFollowsTheRuleOnTwoLabels(t *testing.T) {
 }
 
 // FR-15, TD-6: in a state with an agent, the block names a person's step with the label needs/you, and
-// none without it.
+// none without it. In review, it follows the answer that set the label (TD-1 of #810).
 func TestTheBlockFollowsTheLabel(t *testing.T) {
 	const wait = "- Wait: there is nothing for you to do for now."
 	tests := map[string]struct {
 		state         string
-		merges        bool
 		with, without string
 	}{
 		"Refinement":  {state: "refinement", with: "- `/ai approve`", without: wait},
 		"In Progress": {state: "in-progress", with: "- `/ai retry`", without: wait},
 		"In Review":   {state: "in-review", with: "- Merge the pull request.", without: wait},
-		"In Review, where the engine merges": {state: "in-review", merges: true, with: "- Merge the pull request.",
-			without: "- Wait: 🤖 under `auto`, the engine merges"},
 	}
 	w := feature11(t)
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			st, _ := w.StateByID(tt.state)
-			tk := Ticket{Workflow: w, State: st, Open: true, Plans: planner, Autonomy: &Autonomy{Level: "auto", EngineMerges: tt.merges}}
+			tk := Ticket{Workflow: w, State: st, Open: true, Plans: planner, Autonomy: &Autonomy{Level: "auto"}, Answer: &Answer{Turn: TurnOther}}
 			without, _ := sections(t, Build(tk))
 			if !strings.Contains(without, tt.without) || strings.Contains(without, tt.with) || len(commandLines(without)) != 0 {
 				t.Errorf("without the label:\n%s", without)
 			}
-			tk.Labels = []string{LabelNeedsYou}
+			tk.Labels, tk.Answer = []string{LabelNeedsYou}, &Answer{Turn: TurnPerson}
 			with, _ := sections(t, Build(tk))
 			if !strings.Contains(with, tt.with) || strings.Contains(with, "- Wait") {
 				t.Errorf("with the label:\n%s", with)
