@@ -50,7 +50,7 @@ func TestGitHubConformance(t *testing.T) {
 
 	forgetest.Run(t, func(*testing.T) forgetest.Fixture {
 		return forgetest.Fixture{
-			Forge: c, Admin: c, Login: login, Writer: writer, Runs: forgetest.LiveRuns(t), ForkPull: forgetest.LiveForkPull(t),
+			Forge: c, Admin: c, Login: login, Writer: writer, Runs: forgetest.LiveRuns(t), Rerun: forgetest.LiveRerun(t), ForkPull: forgetest.LiveForkPull(t),
 			Tag:    forgetest.LiveTag(t),
 			Merge:  c.MergePullRequest,
 			Branch: func(t *testing.T, name string) { branch(t, c, name) },

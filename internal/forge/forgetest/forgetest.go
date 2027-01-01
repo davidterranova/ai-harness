@@ -68,6 +68,9 @@ type Fixture struct {
 	// the reads of known runs (the live suite without FORGE_IT_RUN_SUCCESS and FORGE_IT_RUN_FAILURE);
 	// an unknown run is read in any case.
 	Runs []forge.Run
+	// Rerun is the id of a cancelled run of the repository, which the suite reruns. 0 skips the accepted
+	// rerun and the refusal (the live suite without FORGE_IT_RUN_CANCELLED).
+	Rerun int64
 	// ForkPull is an open pull request of the repository whose head is in a fork, with the fork's
 	// owner/name as HeadRepo. Nil skips the fork check (the live suite without FORGE_IT_FORK_PULL).
 	ForkPull *forge.PullRequest
@@ -123,6 +126,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"runs", checkRuns},
 		{"active runs", checkActiveRuns},
 		{"ci", checkCI},
+		{"rerun", checkRerun},
 	}
 	for _, c := range checks {
 		t.Run(c.name, func(t *testing.T) { c.run(t, setup(t)) })
@@ -147,6 +151,18 @@ func LiveRuns(t *testing.T) []forge.Run {
 		runs = append(runs, forge.Run{ID: id, Status: forge.RunCompleted, Conclusion: v.conclusion})
 	}
 	return runs
+}
+
+// LiveRerun is Fixture.Rerun for a live suite: the cancelled run FORGE_IT_RUN_CANCELLED names. Without it, it
+// logs why and returns 0, and the suite asks for the rerun of an unknown run only.
+func LiveRerun(t *testing.T) int64 {
+	t.Helper()
+	id, err := strconv.ParseInt(os.Getenv("FORGE_IT_RUN_CANCELLED"), 10, 64)
+	if err != nil || id <= 0 {
+		t.Log("set FORGE_IT_RUN_CANCELLED to the id of a cancelled run of the scratch repository to rerun it")
+		return 0
+	}
+	return id
 }
 
 // LiveForkPull is Fixture.ForkPull for a live suite: the open pull request FORGE_IT_FORK_PULL names,
@@ -279,6 +295,29 @@ func checkActiveRuns(t *testing.T, f Fixture) {
 		if workflow == missing && len(runs) > 0 {
 			t.Errorf("a workflow that does not exist has active runs: %+v", runs)
 		}
+	}
+}
+
+// checkRerun covers the rerun of a run (#822): an unknown run is ErrNotFound; a cancelled one is accepted, and
+// then reads as not ended; asked again while it goes on, the platform refuses, which is no missing right.
+func checkRerun(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	if err := f.Forge.RerunRun(ctx, 1<<52); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("rerun an unknown run: got %v, want ErrNotFound", err)
+	}
+	if f.Rerun == 0 {
+		t.Skip("no cancelled run to rerun (FORGE_IT_RUN_CANCELLED)")
+	}
+	must(t, f.Forge.RerunRun(ctx, f.Rerun), fmt.Sprintf("rerun run %d", f.Rerun))
+	eventually(t, "the run goes on", func() bool {
+		run, err := f.Forge.Run(ctx, f.Rerun)
+		must(t, err, fmt.Sprintf("read run %d", f.Rerun))
+		return !run.Ended()
+	})
+	err := f.Forge.RerunRun(ctx, f.Rerun)
+	var refused *forge.RerunRefusedError
+	if !errors.As(err, &refused) || errors.Is(err, forge.ErrForbidden) || errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("rerun a run that goes on: got %v, want a RerunRefusedError", err)
 	}
 }
 

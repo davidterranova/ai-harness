@@ -241,3 +241,66 @@ func TestActiveRuns(t *testing.T) {
 		t.Errorf("without the Actions permission: %v", err)
 	}
 }
+
+// AC-19 of #822: the request of a rerun, and what each answer of GitHub means. Its 403 has several causes.
+func TestRerunRun(t *testing.T) {
+	tests := map[string]struct {
+		status  int
+		body    string
+		want    error
+		refused string
+		passing bool
+	}{
+		"accepted":              {status: http.StatusCreated, body: `{}`},
+		"an unknown run":        {status: http.StatusNotFound, body: `{"message":"Not Found"}`, want: forge.ErrNotFound},
+		"no Actions permission": {status: http.StatusForbidden, body: `{"message":"Resource not accessible by integration"}`, want: forge.ErrForbidden},
+		"a token without it":    {status: http.StatusForbidden, body: `{"message":"Resource not accessible by personal access token"}`, want: forge.ErrForbidden},
+		"a user without it":     {status: http.StatusForbidden, body: `{"message":"Must have admin rights to Repository."}`, want: forge.ErrForbidden},
+		"the run goes on":       {status: http.StatusForbidden, body: `{"message":"This workflow is already running"}`, refused: "This workflow is already running"},
+		"the run is too old":    {status: http.StatusForbidden, body: `{"message":"Unable to retry this workflow run because it was created over a month ago"}`, refused: "Unable to retry this workflow run because it was created over a month ago"},
+		"a conflict":            {status: http.StatusConflict, body: `{"message":"no","errors":["why"]}`, refused: "no; why"},
+		"a rate limit":          {status: http.StatusForbidden, body: `{"message":"You have exceeded a secondary rate limit."}`, passing: true},
+		"too many requests":     {status: http.StatusTooManyRequests, passing: true},
+		"a platform error":      {status: http.StatusBadGateway, body: "bad gateway", passing: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			c, requests := actionsServer(t, map[string]func(http.ResponseWriter, *http.Request){"POST /actions/runs/7/rerun": send(tt.status, tt.body)})
+			err := c.RerunRun(context.Background(), 7)
+			var refused *forge.RerunRefusedError
+			isRefusal := errors.As(err, &refused)
+			switch {
+			case tt.passing:
+				if err == nil || isRefusal || errors.Is(err, forge.ErrForbidden) || errors.Is(err, forge.ErrNotFound) {
+					t.Errorf("err = %v, want a passing cause", err)
+				}
+			case tt.refused != "":
+				if !isRefusal || refused.Reason != tt.refused || errors.Is(err, forge.ErrForbidden) {
+					t.Errorf("err = %v, want a refusal: %s", err, tt.refused)
+				}
+			case isRefusal || !errors.Is(err, tt.want):
+				t.Errorf("err = %v, want %v", err, tt.want)
+			}
+			if want := []string{"POST /actions/runs/7/rerun auth=Bearer secret"}; !reflect.DeepEqual(*requests, want) {
+				t.Errorf("requests = %q, want %q", *requests, want)
+			}
+		})
+	}
+}
+
+// FR-4 of #822: GitHub gives a start time to a job that no runner took; it has no step.
+func TestAJobNoRunnerTookHasNoStart(t *testing.T) {
+	c, _ := actionsServer(t, map[string]func(http.ResponseWriter, *http.Request){
+		"GET /actions/runs/7/jobs?filter=latest&page=1&per_page=100": send(http.StatusOK, `{"jobs":[
+			{"id":70,"name":"queued","status":"completed","conclusion":"cancelled","started_at":"2026-12-01T10:00:00Z","completed_at":"2026-12-01T10:00:05Z","steps":[]},
+			{"id":71,"name":"ran","status":"completed","conclusion":"cancelled","started_at":"2026-12-01T10:00:00Z","completed_at":"2026-12-01T10:00:05Z",
+			 "steps":[{"number":1,"name":"Set up job","status":"completed","conclusion":"success"}]}]}`),
+	})
+	jobs, err := c.RunJobs(context.Background(), 7)
+	if err != nil || len(jobs) != 2 {
+		t.Fatalf("jobs = %+v, %v", jobs, err)
+	}
+	if !jobs[0].Started.IsZero() || jobs[1].Started.IsZero() {
+		t.Errorf("starts = %s and %s, want none for the first only", jobs[0].Started, jobs[1].Started)
+	}
+}

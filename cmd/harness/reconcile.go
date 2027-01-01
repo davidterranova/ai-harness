@@ -74,6 +74,7 @@ func (e engines) forReconcile(bot string, ensure func(ctx context.Context, name 
 	engine = e.engine(bot)
 	if engine != nil {
 		engine.NoAgentsJob = true
+		engine.Reruns = e.client // no other job may ask for a rerun (NFR-2 of #822)
 	}
 	return engine, queueService(engine, e.getenv("HARNESS_PAUSED"), ensure, e.log)
 }
@@ -154,11 +155,19 @@ func (r reconciler) run(ctx context.Context) error {
 	if err := reconcileParts(ctx, r.partsDone, engine, r.getenv("HARNESS_PAUSED"), r.log); err != nil {
 		partErrs = append(partErrs, err)
 	}
-	// Under `auto`, a failed CI on a head the engine pushed, or on one that only merges the base on top
-	// of it, starts a fix round (#557, #658). The working copy is cloned for the second kind only.
+	// Under `auto`, a cancelled CI is rerun, once for each head (#822). Then a failed CI on a head the
+	// engine pushed, or on one that only merges the base on top of it, starts a fix round (#557, #658). The
+	// working copy is cloned for the second kind only.
 	if engine == nil {
-		r.log.Warn("CI fix rounds skipped: the agents are not loaded, so no budget can be read", "error", r.agentsErr)
+		r.log.Warn("CI reruns and fix rounds skipped: the agents are not loaded, so no budget can be read", "error", r.agentsErr)
 	} else {
+		rerun, err := engine.StartCIReruns(ctx)
+		if err != nil {
+			partErrs = append(partErrs, fmt.Errorf("CI reruns: %w", err))
+		}
+		if _, err := fmt.Fprintf(r.stdout, "reran %d cancelled CI run(s)\n", rerun); err != nil {
+			return err
+		}
 		started, err := engine.StartCIFixes(ctx, sharedCopy)
 		if err != nil {
 			partErrs = append(partErrs, fmt.Errorf("CI fix rounds: %w", err))

@@ -34,11 +34,12 @@ func (f turnFacts) EngineStep(ctx context.Context, is forge.Issue, pr forge.Pull
 		return "", err
 	}
 	var errs []error
-	// Without the CI, the two steps that read it are not due.
+	// Without the CI, the steps that read it are not due.
 	noCI, err := f.runsRefused(ctx, is.Number, pr, comments)
 	if err != nil {
 		errs = append(errs, err)
 	}
+	var rerun ciRerun
 	for _, step := range []struct {
 		name string
 		due  func() (bool, error)
@@ -50,6 +51,15 @@ func (f turnFacts) EngineStep(ctx context.Context, is forge.Issue, pr forge.Pull
 			p, err := f.s.ciFixCheck(ctx, is, f.copy)
 			return p.outcome == ciFixRound, err
 		}},
+		{engineStepRerun, func() (bool, error) {
+			if noCI {
+				return false, nil
+			}
+			var err error
+			rerun, err = f.s.ciRerunCheck(ctx, is)
+			return rerun.state == rerunDue, err
+		}},
+		{engineStepRerunResult, func() (bool, error) { return rerun.state == rerunUnderWay, nil }},
 		{engineStepConflict, func() (bool, error) { return f.trunkConflictDue(ctx, is, comments) }},
 		{engineStepParent, func() (bool, error) { return f.parentUpdateDue(ctx, is, pr, comments) }},
 		{engineStepMerge, func() (bool, error) {

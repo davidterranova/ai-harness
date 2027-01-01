@@ -112,6 +112,8 @@ var holdTexts = map[HoldKind]holdText{
 				what = "no run resolves the conflict of the pull request with its base"
 			case HoldCIFailed:
 				what = "no fix round starts for the CI that failed"
+			case HoldCICancelled:
+				what = "the engine does not rerun the CI that was cancelled"
 			}
 			return "`HARNESS_PAUSED` pauses the harness, so " + what
 		},
@@ -124,6 +126,8 @@ var holdTexts = map[HoldKind]holdText{
 				how = "or resolve the conflict by hand"
 			case HoldCIFailed:
 				how = "or fix the cause by hand"
+			case HoldCICancelled:
+				how = "or rerun the job by hand"
 			}
 			return "ask a maintainer to clear the variable, " + how
 		},
@@ -205,6 +209,7 @@ var holdTexts = map[HoldKind]holdText{
 	HoldCICancelled: {
 		cause:  func(n HoldNames) string { return "CI was cancelled: " + n.of() },
 		action: words("check the runner, then rerun the job"),
+		wait:   "🤖 Under `auto`, the engine reruns it, once for each head.",
 	},
 	HoldCIOther: {
 		cause: func(n HoldNames) string { return fmt.Sprintf("CI ended with `%s`: %s", n.Result, n.of()) },
@@ -265,6 +270,9 @@ func (h Hold) step() string {
 	}
 	return strings.ToUpper(what[:1]) + what[1:] + ". **To do:** " + t.action(h.Names) + "."
 }
+
+// Action is what a person does about the hold, for a comment that tells of it: one wording for both.
+func (h Hold) Action() string { return holdTexts[h.Kind].action(h.Names) }
 
 // holdLine is the hidden line of a ticket's description that keeps when its hold began (TD-3 of #810). It is
 // inside the block, and never in a comment or a pull request.

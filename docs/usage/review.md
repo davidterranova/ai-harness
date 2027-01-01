@@ -151,3 +151,23 @@ The engine waits, and checks again at the next reconcile, while the ticket carri
 A 🤖 comment names the head, the failed workflows and jobs, which round of the row it is, and how to steer (`/ai stop`, or `--autonomy guided` on your next command); on GitHub, where the bot's label change starts no job, it says to comment `/ai retry`. The round's task holds the CI section and says that its only aim is to make the failed jobs pass; it counts as no review round. When the failure waits on a CI change only a person can apply (a waiting CI handoff changes every failed workflow's file, or a file under `.gitea/` or `.github/` that is not a workflow), the engine starts no round. On a head it pushed, it posts one comment that names the failed jobs and `/ai apply-ci <digest>`.
 
 Each head gets one automatic round or one such comment, whatever the outcome: a hidden `<!-- ai-harness:ci-fix … -->` marker records it, and the engine's pushes carry a hidden `<!-- ai-harness:head … -->` marker. Only the harness account's markers count. The `head` marker of a commit `/ai apply-ci` made (`by=apply-ci`) does not count here. A ticket without any other `head` marker gets no automatic round: comment `/ai fix`.
+
+### When CI was cancelled
+
+A CI that was cancelled, for example because its runner was lost, has neither passed nor failed: no fix round starts and nothing is merged. Under `guided` and `standard`, the ticket waits for you: check the runner, then rerun the job. Under [`auto`](involvement-level.md#involvement-level), the reconcile reruns it by itself, **once for each head** of the pull request, when all of these hold:
+
+- The ticket is open and in review, without `ai/working`, `ai/paused`, `ai/needs-input`, `ai/failed`, `ai/deferred` or `harness/ignore`. The budget does not count, since a rerun costs no agent run.
+- Its open pull request comes from a branch of the repository. A split ticket's parent pull request counts.
+- The latest run of every workflow on the head has ended, none failed, and at least one was cancelled. When one failed, [the fix round](#when-ci-failed) comes first. The engine's own workflows never count.
+- `HARNESS_PAUSED` is passed to the reconcile, with a value that does not pause the harness, as `harness.yaml` does.
+
+The engine reruns every cancelled run, whole, and posts one 🤖 comment with the head, the workflows, the jobs and their links, and how to prevent it (`/ai stop`, or `--autonomy guided` on your next command). It starts up to 15 minutes after CI ended, or within about 2 minutes with [`ci_workflows`](configuration.md#ci-workflows). While the rerun is due or goes on, the ticket's next step says "Wait" and `needs/you` is off. Once it ends, a CI that passed or failed is handled as any other. When you rerun the CI yourself first, the engine does nothing, and keeps its one rerun for that head.
+
+The ticket is yours, with `needs/you` and one comment that gives the cause, the link and what to do, when:
+
+- the CI is cancelled again after the rerun;
+- 30 minutes after the rerun was asked, the platform still shows only the result from before it;
+- the platform refuses the rerun, has no operation for it, or the harness account lacks the permission: on GitHub, the App's **Actions** permission, **Read and write** ([Tokens and secrets on GitHub](../onboarding.md#tokens-and-secrets-on-github));
+- no job of the run had started when it was cancelled, so that a rerun would wait for the same runner. When other runs of the head had started, the engine reruns those and names this one in the same comment.
+
+After a passing error of the platform, nothing is posted and the next reconcile tries again. A hidden `<!-- ai-harness:ci-rerun … -->` marker records that the engine acted on a head, and `<!-- ai-harness:ci-rerun-told … -->` that the ticket was told that the rerun did not help. Only the harness account's markers count. The log of the reconcile names each run that was rerun, refused or skipped, with `issue`, `pull`, `head`, `run` and `cause`.

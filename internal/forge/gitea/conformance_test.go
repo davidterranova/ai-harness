@@ -38,6 +38,7 @@ func TestGiteaConformance(t *testing.T) {
 			Admin:    c,
 			Merge:    c.MergePullRequest,
 			Runs:     forgetest.LiveRuns(t),
+			Rerun:    forgetest.LiveRerun(t),
 			ForkPull: forgetest.LiveForkPull(t),
 			Tag:      forgetest.LiveTag(t),
 			LineComment: func(t *testing.T, pull int64, path string, line int, body string) {

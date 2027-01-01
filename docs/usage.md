@@ -51,11 +51,12 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
   - [Involvement level](usage/involvement-level.md#involvement-level)
     - [The merge of parts](usage/involvement-level.md#the-merge-of-parts)
     - [The start of the next agent](usage/involvement-level.md#the-start-of-the-next-agent)
-- **[Reviewing and merging a pull request](usage/review.md)**: the reviewer's rounds, questions on a line, conflicts, CI changes to apply, and failed CI.
+- **[Reviewing and merging a pull request](usage/review.md)**: the reviewer's rounds, questions on a line, conflicts, CI changes to apply, and failed or cancelled CI.
   - [The review](usage/review.md#the-review)
   - [Ask on a line of a pull request](usage/review.md#ask-on-a-line-of-a-pull-request)
   - [Review and merge](usage/review.md#review-and-merge)
     - [When CI failed](usage/review.md#when-ci-failed)
+    - [When CI was cancelled](usage/review.md#when-ci-was-cancelled)
 - **[Budgets, limits and cost](usage/limits-and-cost.md)**: every limit and its default, the ticket budget, the usage and turn limits, the digest and the statistics.
   - [Limits](usage/limits-and-cost.md#limits)
   - [Ticket budget](usage/limits-and-cost.md#ticket-budget)
