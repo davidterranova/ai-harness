@@ -14,7 +14,7 @@ import (
 // (git.cbx95.kitesize.fr/ai-bot/harness-runner:<Version>); the Release workflow changes it in a
 // commit on main, which is tagged, and the tag publishes the release (.gitea/workflows/release.yaml, tag.yaml, image.yaml,
 // docs/releases.md).
-const Version = "v0.26.0"
+const Version = "v0.27.0"
 
 // RepoURL is the address of the repository of the harness, whose tags are the releases.
 const RepoURL = "https://git.cbx95.kitesize.fr/homelab/ai-harness"
