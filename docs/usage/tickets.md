@@ -229,7 +229,7 @@ When several things hold the ticket, it names one: the first you can act on when
 
 | What holds the ticket | What to do |
 |---|---|
-| `HARNESS_PAUSED` pauses the harness, and the engine was to merge, to rerun a cancelled CI, or to start the reviewer, a fix round or the resolution of a conflict | Have a maintainer clear the variable, or do it by hand. For the reviewer, comment `/ai retry` once the variable is cleared |
+| `HARNESS_PAUSED` pauses the harness, and the engine was to merge, to rerun a CI that was cancelled or lost its runner, or to start the reviewer, a fix round or the resolution of a conflict | Have a maintainer clear the variable, or do it by hand. For the reviewer, comment `/ai retry` once the variable is cleared |
 | A ticket above has `harness/ignore`, and the engine was to merge | Remove the label there, or merge by hand |
 | The engine has no parent branch to merge into | Check the parent branch of the split ticket, or merge by hand |
 | No open pull request | `/ai retry`, or open one |
@@ -242,6 +242,7 @@ When several things hold the ticket, it names one: the first you can act on when
 | The platform has not computed whether it merges, or reports a conflict that the engine's trial merge does not find | Wait; if the unconfirmed conflict lasts, push to the branch or merge by hand |
 | CI runs, or has not started | Wait |
 | CI failed | `/ai fix`; wait when the engine starts the fix round |
+| A CI job lost its runner or its Docker daemon (recognised under `auto` only) | Check both, then rerun the job, or `/ai fix` when the change is at fault; wait when the engine [reruns it](review.md#when-ci-failed) |
 | CI was cancelled | Check the runner, then rerun the job; wait when the engine [reruns it](review.md#when-ci-was-cancelled) |
 | CI ended another way, such as `startup_failure` or `action_required` | Open the run, and do what the step says |
 | The engine may not read the Actions runs | Grant the permission that the comment names, or merge by hand |

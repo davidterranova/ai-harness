@@ -18,7 +18,7 @@ const LabelQueued = "ai/queued"
 // ticket's status label at that time (TD-3 of #711).
 var queuedMarker = regexp.MustCompile(`<!-- ai-harness:queued over=(\S+) state=(\S+) -->\n?`)
 
-// errNoBlock is returned when a description has no block to record the replaced label in.
+// errNoBlock is returned when a description has no block to keep a record in.
 var errNoBlock = errors.New("the description has no next-actions block")
 
 // readQueued reads the queued marker of a description's block.
@@ -58,18 +58,25 @@ func keepQueued(is forge.Issue, block string) string {
 // a ticket with the status label state. An empty over clears an older record. It writes only when the
 // description changes, and fails when over cannot be recorded.
 func RecordQueued(ctx context.Context, t forge.Issues, number int64, over, state string) error {
+	err := editBlock(ctx, t, number, func(block string) string { return withQueued(block, over, state) })
+	if over == "" && errors.Is(err, errNoBlock) {
+		return nil
+	}
+	return err
+}
+
+// editBlock changes the block of an issue's description, read right before, and writes only a difference. It is
+// errNoBlock when the description has no block.
+func editBlock(ctx context.Context, t forge.Issues, number int64, edit func(block string) string) error {
 	is, err := t.GetIssue(ctx, number)
 	if err != nil {
 		return fmt.Errorf("read the description of #%d: %w", number, err)
 	}
 	block, ok := Current(is.Body)
 	if !ok {
-		if over == "" {
-			return nil
-		}
 		return fmt.Errorf("description of #%d: %w", number, errNoBlock)
 	}
-	body, err := Apply(is.Body, withQueued(block, over, state))
+	body, err := Apply(is.Body, edit(block))
 	if err != nil {
 		return fmt.Errorf("description of #%d: %w", number, err)
 	}

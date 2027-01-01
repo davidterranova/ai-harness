@@ -141,6 +141,13 @@ Under `guided` and `standard`, nothing starts a round on its own: comment `/ai f
 - Every latest run of each workflow on the pull request's head has ended, and one failed, by the rule above.
 - The engine pushed that head for the ticket (an implementer round, automatic or not, `/ai resolve-conflicts`, or a merge of the parent branch into a part), or a person only merged the base branch on top of a head the engine pushed.
 - Fewer than 2 automatic rounds ran in a row.
+- At least one failed job failed for another reason than the loss of its runner or its Docker daemon.
+
+**A job that lost its runner or its Docker daemon.** A fix round cannot mend such a failure. Under `auto`, before it starts a round, the reconcile reads the log of each failed job of a ticket in review. It recognises one message: `Cannot connect to the Docker daemon`. When every failed job of the head holds it, no round starts, and the engine handles the failed runs as [cancelled ones](#when-ci-was-cancelled): it reruns them, once for each head, and a 🤖 comment names each job and what it lost. This also holds where no round would start: on a split ticket's parent pull request, on a head the engine did not push, and after 2 rounds in a row. It does not count as a round.
+
+When the job loses its daemon again after the rerun, the ticket is yours, with one comment and `needs/you`: check the runner and its Docker daemon, then rerun the job. The message may also come from a test of your repository, when the change itself is at fault: comment `/ai fix`, which starts a round as always.
+
+When one failed job does not hold the message, or its log is empty or cannot be read, the round starts as described here. The comments and the job log never quote a CI log. A hidden `<!-- ai-harness:ci-judged … -->` line in the ticket's "Next possible actions" block keeps the result, so that the same logs are not read again. When the jobs of a failed run cannot be listed, the engine waits for the next reconcile.
 
 **A head where a person only merged the base.** The "Update branch" button and the same merge made by hand both count, once or several times. Each commit since the engine's last push must be a merge of the base branch that holds exactly what git makes of it without a conflict. A resolved conflict, a commit of your own (also below a merge), a rebase or a force-push gets no automatic round: the engine then posts one comment on the ticket that says so, and `/ai fix` starts a round. When the engine cannot tell, it writes nothing and checks again at the next reconcile.
 
@@ -158,14 +165,14 @@ A CI that was cancelled, for example because its runner was lost, has neither pa
 
 - The ticket is open and in review, without `ai/working`, `ai/paused`, `ai/needs-input`, `ai/failed`, `ai/deferred` or `harness/ignore`. The budget does not count, since a rerun costs no agent run.
 - Its open pull request comes from a branch of the repository. A split ticket's parent pull request counts.
-- The latest run of every workflow on the head has ended, none failed, and at least one was cancelled. When one failed, [the fix round](#when-ci-failed) comes first. The engine's own workflows never count.
+- The latest run of every workflow on the head has ended, none failed, and at least one was cancelled. When one failed, [the fix round](#when-ci-failed) comes first, unless every failed job lost its runner or its Docker daemon: such a run counts as a cancelled one, and shares the one rerun of the head. The engine's own workflows never count.
 - `HARNESS_PAUSED` is passed to the reconcile, with a value that does not pause the harness, as `harness.yaml` does.
 
 The engine reruns every cancelled run, whole, and posts one 🤖 comment with the head, the workflows, the jobs and their links, and how to prevent it (`/ai stop`, or `--autonomy guided` on your next command). It starts up to 15 minutes after CI ended, or within about 2 minutes with [`ci_workflows`](configuration.md#ci-workflows). While the rerun is due or goes on, the ticket's next step says "Wait" and `needs/you` is off. Once it ends, a CI that passed or failed is handled as any other. When you rerun the CI yourself first, the engine does nothing, and keeps its one rerun for that head.
 
 The ticket is yours, with `needs/you` and one comment that gives the cause, the link and what to do, when:
 
-- the CI is cancelled again after the rerun;
+- the CI is cancelled, or loses its runner or its Docker daemon, again after the rerun;
 - 30 minutes after the rerun was asked, the platform still shows only the result from before it;
 - the platform refuses the rerun, has no operation for it, or the harness account lacks the permission: on GitHub, the App's **Actions** permission, **Read and write** ([Tokens and secrets on GitHub](../onboarding.md#tokens-and-secrets-on-github));
 - no job of the run had started when it was cancelled, so that a rerun would wait for the same runner. When other runs of the head had started, the engine reruns those and names this one in the same comment.

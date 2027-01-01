@@ -32,7 +32,7 @@ const (
 // The engine's own steps on a ticket in review, as turnFacts.EngineStep names them.
 const (
 	engineStepCIFix = "a CI fix round"
-	engineStepRerun = "a rerun of the cancelled CI"
+	engineStepRerun = "a rerun of CI"
 	// engineStepRerunResult is due while the rerun goes on, or the platform does not show it yet.
 	engineStepRerunResult = "the result of a rerun of CI"
 
@@ -58,7 +58,7 @@ var condHolds = map[string]nextactions.HoldKind{
 	condHandoff:      nextactions.HoldPatch,
 	// The merge state or the trial merge tells which of the three.
 	condNotClean: nextactions.HoldConflict,
-	// The runs tell which of the four.
+	// The runs tell which of the five.
 	condCI:          nextactions.HoldCIFailed,
 	condNotApproved: nextactions.HoldNotApproved,
 	// The next reconcile checks again.
@@ -98,7 +98,7 @@ func (f turnFacts) Holds(ctx context.Context, is forge.Issue, seen nextactions.S
 		if seen.Turn != nextactions.TurnOther {
 			reads = []func(context.Context) (*nextactions.Hold, error){
 				r.paused, r.ignored, r.noTarget, r.noPull, r.draft, r.changes, r.patch, r.suite, r.mergeState,
-				r.ciRuns, r.ciFailed, r.ciCancelled, r.ciOther, r.runsUnread, r.notReviewed, r.mergeRefused, r.mergeDue,
+				r.ciRuns, r.ciFailed, r.ciLost, r.ciCancelled, r.ciOther, r.runsUnread, r.notReviewed, r.mergeRefused, r.mergeDue,
 			}
 		}
 		for _, read := range reads {
@@ -200,10 +200,13 @@ func (r *holdReader) waited(ctx context.Context) (*nextactions.Hold, error) {
 		}
 		return h, err
 	case engineStepRerun:
-		if on {
-			return pausedHold(nextactions.HoldCICancelled), nil
+		h, err := r.rerunning(ctx)
+		if err != nil || h == nil || !on {
+			return h, err
 		}
-		return r.rerunning(ctx)
+		paused := pausedHold(h.Kind)
+		paused.Names.Workflow, paused.Names.Job = h.Names.Workflow, h.Names.Job
+		return paused, nil
 	case engineStepRerunResult: // asked already: the kill switch stops nothing
 		if h, err := r.ciRuns(ctx); err != nil || h != nil {
 			return h, err
@@ -232,9 +235,12 @@ func (r *holdReader) waited(ctx context.Context) (*nextactions.Hold, error) {
 	return r.ciRuns(ctx)
 }
 
-// rerunning is the cancelled CI that the engine reruns.
+// rerunning is the CI that the engine reruns: one that lost its runner, or a cancelled one.
 func (r *holdReader) rerunning(ctx context.Context) (*nextactions.Hold, error) {
-	h, err := r.ciCancelled(ctx)
+	h, err := r.ciLost(ctx)
+	if h == nil && err == nil {
+		h, err = r.ciCancelled(ctx)
+	}
 	if h != nil {
 		h.Waits = true
 	}
@@ -431,12 +437,25 @@ func (r *holdReader) ciRuns(ctx context.Context) (*nextactions.Hold, error) {
 	return h, nil
 }
 
+// ciFailed is a CI that failed for another reason than the loss of its runner, which is ciLost.
 func (r *holdReader) ciFailed(ctx context.Context) (*nextactions.Hold, error) {
+	return r.failure(ctx, nextactions.HoldCIFailed, false)
+}
+
+func (r *holdReader) ciLost(ctx context.Context) (*nextactions.Hold, error) {
+	return r.failure(ctx, nextactions.HoldCILost, true)
+}
+
+// failure is the hold of a failed CI of which every failed job lost its runner, or not, as lost says.
+func (r *holdReader) failure(ctx context.Context, kind nextactions.HoldKind, lost bool) (*nextactions.Hold, error) {
 	v, err := r.outcome(ctx)
-	if err != nil {
+	if err != nil || len(v.failed) == 0 {
 		return nil, err
 	}
-	return r.ended(ctx, nextactions.HoldCIFailed, v.failed, failedConclusion)
+	if is, err := r.s.failedOnlyByLoss(ctx, r.is, r.comments, r.head, v.failed); err != nil || is != lost {
+		return nil, err
+	}
+	return r.ended(ctx, kind, v.failed, failedConclusion)
 }
 
 func (r *holdReader) ciCancelled(ctx context.Context) (*nextactions.Hold, error) {
