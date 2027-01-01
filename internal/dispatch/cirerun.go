@@ -324,6 +324,16 @@ func (r ciRerunRecord) asked() bool {
 	return false
 }
 
+// leftOut tells whether the record's comment tells a person of a run that is not rerun: refused, or never started.
+func (r ciRerunRecord) leftOut() bool {
+	for _, e := range r.runs {
+		if e.outcome != rerunAsked {
+			return true
+		}
+	}
+	return false
+}
+
 // readCIRerun is the oldest record of head sha of the ticket. An entry that cannot be read is left out.
 func readCIRerun(comments []forge.Comment, bot string, ticket int64, sha string) (ciRerunRecord, bool) {
 	var oldest ciRerunRecord

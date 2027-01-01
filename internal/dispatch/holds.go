@@ -208,7 +208,13 @@ func (r *holdReader) waited(ctx context.Context) (*nextactions.Hold, error) {
 		if h, err := r.ciRuns(ctx); err != nil || h != nil {
 			return h, err
 		}
-		return r.rerunning(ctx)
+		h, err := r.rerunning(ctx)
+		// The wait for the result began with the request, not with the cancelled job: an old cancellation would be
+		// told at once as held for long (#824).
+		if rec, ok := readCIRerun(r.comments, r.s.Bot, r.is.Number, r.head); ok && h != nil {
+			h.Since = rec.at
+		}
+		return h, err
 	case engineStepConflict:
 		if on {
 			return pausedHold(nextactions.HoldConflict), nil
@@ -324,8 +330,14 @@ func (r *holdReader) changes(ctx context.Context) (*nextactions.Hold, error) {
 	if !open {
 		return nil, nil
 	}
-	return &nextactions.Hold{Kind: nextactions.HoldChanges, Since: rv.SubmittedAt, Link: r.link("the review", rv.URL),
-		Names: nextactions.HoldNames{Person: safeName(rv.Author)}}, nil
+	h := &nextactions.Hold{Kind: nextactions.HoldChanges, Since: rv.SubmittedAt, Link: r.link("the review", rv.URL),
+		Names: nextactions.HoldNames{Person: safeName(rv.Author)}}
+	// A review of an earlier commit is older than the hold on this head, whose start the platform does not give:
+	// without this, a new push would be told at once as held for long (FR-1 of #824).
+	if rv.Commit != "" && r.head != "" && !strings.EqualFold(rv.Commit, r.head) {
+		h.Since = time.Time{}
+	}
+	return h, nil
 }
 
 func (r *holdReader) patch(ctx context.Context) (*nextactions.Hold, error) {
