@@ -36,14 +36,16 @@ const (
 	HoldConflictUnconfirmed HoldKind = "conflict-unconfirmed"
 	HoldCIRunning           HoldKind = "ci-running"
 	HoldCIFailed            HoldKind = "ci-failed"
-	HoldCICancelled         HoldKind = "ci-cancelled"
-	HoldCIOther             HoldKind = "ci-other"
-	HoldRunsRefused         HoldKind = "runs-refused"
-	HoldNotApproved         HoldKind = "not-approved"
-	HoldMergeRefused        HoldKind = "merge-refused"
-	HoldReviewer            HoldKind = "reviewer-due"
-	HoldParentUpdate        HoldKind = "parent-update"
-	HoldMergeDue            HoldKind = "merge-due"
+	// HoldCILost is a CI that failed only because its jobs lost their runner or its Docker daemon (#823).
+	HoldCILost       HoldKind = "ci-lost"
+	HoldCICancelled  HoldKind = "ci-cancelled"
+	HoldCIOther      HoldKind = "ci-other"
+	HoldRunsRefused  HoldKind = "runs-refused"
+	HoldNotApproved  HoldKind = "not-approved"
+	HoldMergeRefused HoldKind = "merge-refused"
+	HoldReviewer     HoldKind = "reviewer-due"
+	HoldParentUpdate HoldKind = "parent-update"
+	HoldMergeDue     HoldKind = "merge-due"
 )
 
 // Hold is what holds a ticket in review. Its texts go into the block as they are: the dispatch package makes
@@ -116,6 +118,8 @@ var holdTexts = map[HoldKind]holdText{
 				what = "no fix round starts for the CI that failed"
 			case HoldCICancelled:
 				what = "the engine does not rerun the CI that was cancelled"
+			case HoldCILost:
+				what = "the engine does not rerun the CI job that lost its runner or its Docker daemon: " + n.of()
 			}
 			return "`HARNESS_PAUSED` pauses the harness, so " + what
 		},
@@ -128,7 +132,7 @@ var holdTexts = map[HoldKind]holdText{
 				how = "or resolve the conflict by hand"
 			case HoldCIFailed:
 				how = "or fix the cause by hand"
-			case HoldCICancelled:
+			case HoldCICancelled, HoldCILost:
 				how = "or rerun the job by hand"
 			}
 			return "ask a maintainer to clear the variable, " + how
@@ -211,6 +215,13 @@ var holdTexts = map[HoldKind]holdText{
 		action: words("comment `/ai fix`"),
 		wait:   "🤖 Under `auto`, the engine starts a fix round at the next reconcile.",
 		check:  "read in the log of the last reconcile why no fix round started, or comment `/ai fix`",
+		keys:   []string{"fix"},
+	},
+	HoldCILost: {
+		cause:  func(n HoldNames) string { return "a CI job lost its runner or its Docker daemon: " + n.of() },
+		action: words("check the runner and its Docker daemon, then rerun the job. When the change is at fault, comment `/ai fix`"),
+		wait:   "🤖 Under `auto`, the engine reruns it, once for each head.",
+		check:  "read in the log of the last reconcile why it was not rerun, check the runner and its Docker daemon, or rerun the job by hand",
 		keys:   []string{"fix"},
 	},
 	HoldCICancelled: {
@@ -348,7 +359,8 @@ func (a Answer) Dated(body string, now time.Time) Answer {
 
 // BuildDescription is Build for the description of the ticket, whose text now is body: the block also keeps
 // when the hold began. What is not known leaves the line of body as it is, and so does an ai/* label in review:
-// the same hold may be there again once the label is gone (FR-4 of #821).
+// the same hold may be there again once the label is gone (FR-4 of #821). In review, the block also keeps what the
+// logs of a failed CI said (judged.go).
 func BuildDescription(t Ticket, body string) string {
 	block := Build(t)
 	standing := standingOf(t.Open, t.Labels, t.Workflow, t.State)
@@ -366,7 +378,7 @@ func BuildDescription(t Ticket, body string) string {
 	case t.Answer == nil || t.Answer.Unread != nil || t.Answer.Turn == TurnUnknown:
 		line = keptLine(body)
 	}
-	return strings.TrimSuffix(block, End) + line + End
+	return strings.TrimSuffix(block, End) + line + judgedLine(body) + End
 }
 
 // keptLine is the hidden line of the block that the description body holds now, "" without one.

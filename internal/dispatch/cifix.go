@@ -457,8 +457,18 @@ func (e *ciFixUnread) Unwrap() error { return e.err }
 // ciFixTicket checks one ticket and starts its round when its head failed. It reports whether a round
 // started, and the head it read ("" before it read one), which the caller logs with an error.
 func (s *Service) ciFixTicket(ctx context.Context, is forge.Issue, lazy *lazyCopy) (started bool, head string, err error) {
+	if s.ciUnread[is.Number] { // StartCIReruns logged why: whether the CI lost its runner is not known
+		return false, "", nil
+	}
 	p, err := s.ciFixCheck(ctx, is, lazy)
 	head = p.c.sha
+	if err == nil && p.outcome != "" {
+		var settled bool
+		if settled, err = s.failureSettled(ctx, is, head); err == nil && !settled {
+			s.logNoCIFix(p.c, "the CI changed since its logs were read: the next reconcile checks it")
+			return false, head, nil
+		}
+	}
 	var unread *ciFixUnread
 	if errors.As(err, &unread) {
 		args := append([]any{"issue", is.Number, "head", head}, unread.args...)
@@ -529,6 +539,12 @@ func (s *Service) ciFixHead(ctx context.Context, p *ciFixPlan, comments []forge.
 		return nil
 	}
 	c.failed = v.failed
+	if lost, err := s.failedOnlyByLoss(ctx, c.is, comments, c.sha, v.failed); err != nil {
+		return &ciFixUnread{what: "cannot list the jobs of a failed run", err: err}
+	} else if lost {
+		p.why = "every failed job lost its runner or its Docker daemon"
+		return nil
+	}
 	last, ok := c.history.lastPush(c.sha)
 	if !ok {
 		p.why = "the engine pushed no head of this ticket"

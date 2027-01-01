@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,8 +16,9 @@ import (
 )
 
 // The rerun of a cancelled CI under `auto` (#822): at each reconcile, a ticket in review whose pull request
-// head has a CI that ended, with no failure and a cancelled run, gets that CI rerun, once for each head. Two
-// hidden records in the bot's comments drive it:
+// head has a CI that ended, with no failure and a cancelled run, gets that CI rerun, once for each head. A run
+// that failed only because its jobs lost their runner or its Docker daemon counts as a cancelled one, and shares
+// that one rerun (#823, cilost.go). Two hidden records in the bot's comments drive it:
 //   - ci-rerun (TD-6 of #810): the engine acted on this head, with what became of each cancelled run. It is
 //     written before the platform is asked, so that two reconciles ask once;
 //   - ci-rerun-told (TD-7 of #810): the ticket was told that the rerun did not help.
@@ -28,8 +30,9 @@ const (
 	ciRerunRecordFmt = "<!-- ai-harness:ci-rerun #%d head=%s runs=%s -->"
 	ciRerunToldFmt   = "<!-- ai-harness:ci-rerun-told #%d head=%s -->"
 
-	// rerunCancelled is why a run is in a record.
+	// Why a run is in a record: it was cancelled, or it lost its runner or its Docker daemon.
 	rerunCancelled = "cancelled"
+	rerunLost      = "lost"
 
 	// What became of a run, as a record names it: the platform was asked, it refused, or nothing was asked
 	// since no job of the run had started.
@@ -40,7 +43,7 @@ const (
 	// rerunLimit is how long after its record a rerun may show no new result (EC-10 of #822).
 	rerunLimit = 30 * time.Minute
 
-	// maxRerunJobs is how many cancelled jobs of a run a comment names, and maxRerunReason the most bytes of
+	// maxRerunJobs is how many jobs of a run a comment names, and maxRerunReason the most bytes of
 	// the platform's reason.
 	maxRerunJobs   = 10
 	maxRerunReason = 600
@@ -48,8 +51,7 @@ const (
 
 var (
 	ciRerunRecordRe = regexp.MustCompile(`<!-- ai-harness:ci-rerun #(\d+) head=(\S+) runs=(\S*) -->`)
-	// The cause "lost" is read too: it is the other one the format of TD-6 knows.
-	ciRerunEntryRe = regexp.MustCompile(`^(\d+):(\d+):(?:cancelled|lost):(asked|refused|unstarted)$`)
+	ciRerunEntryRe  = regexp.MustCompile(`^(\d+):(\d+):(cancelled|lost):(asked|refused|unstarted)$`)
 	// anyCIRerun finds both markers, which only the engine writes (neutralise).
 	anyCIRerun = regexp.MustCompile(`(?i)ai-harness:ci-rerun`)
 )
@@ -60,7 +62,7 @@ type rerunState int
 const (
 	// rerunNone is a head with nothing to rerun or to tell.
 	rerunNone rerunState = iota
-	// rerunDue is a cancelled CI that the engine can rerun.
+	// rerunDue is a cancelled CI, or one that lost its runner, that the engine can rerun.
 	rerunDue
 	// rerunNotStarted is a cancelled CI of which no run had started a job: the ticket is told (FR-6).
 	rerunNotStarted
@@ -70,10 +72,14 @@ const (
 	rerunUseless
 )
 
-// rerunRun is a cancelled run of the head.
+// rerunRun is a cancelled or a failed run of the head.
 type rerunRun struct {
 	forge.Run
 	jobs []forge.Job
+	// verdict is why a failed run failed, notJudged on a cancelled one, and causes the cause of each job whose log
+	// this reconcile recognised.
+	verdict ciVerdictOf
+	causes  map[int64]string
 	// outcome is the word of the record, and why and action tell a person of a run that is not rerun.
 	outcome, why, action string
 }
@@ -87,9 +93,17 @@ func (r rerunRun) end() int64 {
 	return 0
 }
 
-// started tells whether a runner took one of the jobs.
+// cause is why the run is to be rerun, as a record names it.
+func (r rerunRun) cause() string {
+	if r.verdict == lostRunner {
+		return rerunLost
+	}
+	return rerunCancelled
+}
+
+// started tells whether a runner took one of the jobs. One took a job whose log shows that it was lost.
 func (r rerunRun) started() bool {
-	return slices.ContainsFunc(r.jobs, func(j forge.Job) bool { return !j.Started.IsZero() || len(j.Steps) > 0 })
+	return r.verdict == lostRunner || slices.ContainsFunc(r.jobs, func(j forge.Job) bool { return !j.Started.IsZero() || len(j.Steps) > 0 })
 }
 
 // ciRerun is what the check of a ticket found.
@@ -98,18 +112,21 @@ type ciRerun struct {
 	is    forge.Issue
 	pr    forge.PullRequest
 	sha   string
-	// runs are the cancelled runs to rerun or to tell of.
+	// failed are the failed runs of a head whose runs have all ended.
+	failed []rerunRun
+	// runs are the runs to rerun or to tell of: the cancelled ones, then those that lost their runner.
 	runs []rerunRun
 	// told tells that the ticket was told of a rerun that did not help.
 	told bool
-	// why is why a cancelled CI is not rerun now, "" when that is worth no line.
+	// why is why such a CI is not rerun now, "" when that is worth no line.
 	why string
 }
 
-// StartCIReruns is the reconcile step of #822: for every open ticket in review under `auto` whose pull request
-// head has a cancelled CI, it asks the platform to rerun it, or tells the ticket why it cannot, or that it did
-// not help. A ticket's error does not stop the others; the errors are joined. It returns how many runs the
-// platform accepted to rerun.
+// StartCIReruns is the reconcile step of #822 and #823: for every open ticket in review under `auto` whose pull
+// request head has a cancelled CI, or one that failed because it lost its runner, it asks the platform to rerun it,
+// or tells the ticket why it cannot, or that it did not help. It comes before StartCIFixes, which starts no round
+// for a CI that this step found to have lost its runner. A ticket's error does not stop the others; the errors are
+// joined. It returns how many runs the platform accepted to rerun.
 func (s *Service) StartCIReruns(ctx context.Context) (int, error) {
 	if s.States == nil || s.Reruns == nil {
 		return 0, nil
@@ -138,6 +155,10 @@ func (s *Service) StartCIReruns(ctx context.Context) (int, error) {
 // reconcile, and does not fail the step.
 func (s *Service) ciRerunTicket(ctx context.Context, is forge.Issue) (int, error) {
 	p, err := s.ciRerunCheck(ctx, is)
+	if err == nil && anyNotJudged(p.failed) {
+		s.judgeCI(ctx, p)
+		p, err = s.ciRerunCheck(ctx, is)
+	}
 	if err == nil && s.acts(p) {
 		// A fresh read before any write: a label, the level, the head or a run may have changed (FR-4).
 		if is, err = s.T.GetIssue(ctx, is.Number); err != nil {
@@ -145,6 +166,10 @@ func (s *Service) ciRerunTicket(ctx context.Context, is forge.Issue) (int, error
 		}
 		p, err = s.ciRerunCheck(ctx, is)
 	}
+	if s.ciUnread == nil {
+		s.ciUnread = map[int64]bool{}
+	}
+	s.ciUnread[p.is.Number] = err != nil
 	var unread *ciFixUnread
 	if errors.As(err, &unread) {
 		s.Log.Warn("CI rerun: "+unread.what, append([]any{"issue", is.Number, "head", p.sha, "error", unread.err}, unread.args...)...)
@@ -219,13 +244,18 @@ func (s *Service) ciRerunCheck(ctx context.Context, is forge.Issue) (ciRerun, er
 	}
 	v := ciVerdict(runs)
 	rec, acted := readCIRerun(comments, s.Bot, n, p.sha)
+	if v.ended {
+		if p.failed, err = s.readFailed(ctx, is, p.sha, v.failed, rec); err != nil {
+			return p, &ciFixUnread{what: "cannot list the jobs of a failed run", err: err}
+		}
+	}
 	switch {
 	case acted && !rec.asked(): // its comment told the ticket
 		return p, nil
 	case acted && !v.ended:
 		p.state = rerunUnderWay
 		return p, nil
-	case !v.ended || len(v.failed) > 0 || len(v.cancelled) == 0:
+	case !v.ended || !allLost(p.failed) || len(v.cancelled)+len(p.failed) == 0:
 		return p, nil
 	}
 	for _, r := range v.cancelled {
@@ -235,6 +265,7 @@ func (s *Service) ciRerunCheck(ctx context.Context, is forge.Issue) (ciRerun, er
 		}
 		p.runs = append(p.runs, rerunRun{Run: r, jobs: jobs})
 	}
+	p.runs = append(p.runs, p.failed...)
 	if acted {
 		s.readRerunResult(&p, rec)
 		told := fmt.Sprintf(ciRerunToldFmt, n, p.sha)
@@ -265,8 +296,9 @@ func (s *Service) planRerun(p *ciRerun) {
 	}
 }
 
-// readRerunResult settles a head whose CI the engine reran, and is cancelled (TD-7 of #810): a run that shows no
-// new result is waited for until rerunLimit. A run that was not rerun is told by the record's comment.
+// readRerunResult settles a head whose CI the engine reran, and is cancelled or lost its runner (TD-7 of #810): a
+// run that shows no new result is waited for until rerunLimit. A run that was not rerun is told by the record's
+// comment.
 func (s *Service) readRerunResult(p *ciRerun, rec ciRerunRecord) {
 	late := s.now().Sub(rec.at) >= rerunLimit
 	var useless []rerunRun
@@ -276,7 +308,7 @@ func (s *Service) readRerunResult(p *ciRerun, rec ciRerunRecord) {
 		switch {
 		case known && e.outcome != rerunAsked:
 		case !known || !r.shows(e):
-			r.why = "cancelled again after the rerun"
+			r.why = r.afterRerun(e)
 			useless = append(useless, r)
 		case late:
 			r.why = fmt.Sprintf("%d minutes after the rerun was asked, the platform still shows the result from before it", int(rerunLimit.Minutes()))
@@ -294,6 +326,18 @@ func (s *Service) readRerunResult(p *ciRerun, rec ciRerunRecord) {
 	}
 }
 
+// afterRerun is what became of the run after a rerun for e, the zero entry for a run with a new id.
+func (r rerunRun) afterRerun(e ciRerunEntry) string {
+	what := "cancelled"
+	if r.verdict == lostRunner {
+		what = "its runner or its Docker daemon was lost"
+	}
+	if e.cause == "" || e.cause == r.cause() {
+		what += " again"
+	}
+	return what + " after the rerun"
+}
+
 // shows tells whether the run shows no result newer than the recorded one. The list of runs may trail the jobs:
 // jobs that have not ended, or have no end, are those of the rerun, not its result.
 func (r rerunRun) shows(e ciRerunEntry) bool {
@@ -301,11 +345,14 @@ func (r rerunRun) shows(e ciRerunEntry) bool {
 	return goesOn || r.end() == 0 || r.end() == e.end
 }
 
-// ciRerunEntry is a run of a record: when it had ended, and what became of it.
+// ciRerunEntry is a run of a record: when it had ended, why it is there, and what became of it.
 type ciRerunEntry struct {
-	end     int64
-	outcome string
+	end            int64
+	cause, outcome string
 }
+
+// lostAndAsked tells whether the engine asked for the rerun of a run that had lost its runner.
+func (e ciRerunEntry) lostAndAsked() bool { return e.cause == rerunLost && e.outcome == rerunAsked }
 
 // ciRerunRecord is a bot comment that records that the engine acted on a head.
 type ciRerunRecord struct {
@@ -355,7 +402,7 @@ func readCIRerun(comments []forge.Comment, bot string, ticket int64, sha string)
 				id, idErr := strconv.ParseInt(e[1], 10, 64)
 				end, endErr := strconv.ParseInt(e[2], 10, 64)
 				if idErr == nil && endErr == nil {
-					oldest.runs[id] = ciRerunEntry{end: end, outcome: e[3]}
+					oldest.runs[id] = ciRerunEntry{end: end, cause: e[3], outcome: e[4]}
 				}
 			}
 			break
@@ -426,7 +473,7 @@ func (s *Service) askReruns(ctx context.Context, p ciRerun) (accepted, refused, 
 		}
 		if err == nil {
 			accepted++
-			log.Info("CI rerun asked by the engine", "cause", rerunCancelled)
+			log.Info("CI rerun asked by the engine", "cause", r.cause())
 			continue
 		}
 		log.Warn("CI run not rerun", "cause", err)
@@ -458,27 +505,50 @@ func rerunRefusal(err error) (why, action string, known bool) {
 	return "the request to the platform failed", byHand, false
 }
 
-// rerunLine names a run and its cancelled jobs, with their links, as the start of a list item.
+// rerunLine names a run and its cancelled jobs, or the failed ones with what each lost, with their links, as the
+// start of a list item.
 func rerunLine(r rerunRun) string {
+	lost := r.verdict == lostRunner
 	var jobs []string
 	more := 0
 	for _, j := range r.jobs {
 		switch {
-		case j.Conclusion != forge.RunCancelled:
+		case lost && !failedConclusion(j.Conclusion) || !lost && j.Conclusion != forge.RunCancelled:
 		case len(jobs) == maxRerunJobs:
 			more++
 		default:
-			jobs = append(jobs, mdLink("`"+safeName(j.Name)+"`", j.URL))
+			name := mdLink("`"+safeName(j.Name)+"`", j.URL)
+			if lost {
+				name += " (" + cmp.Or(r.causes[j.ID], lostUnknown) + ")"
+			}
+			jobs = append(jobs, name)
 		}
 	}
 	line := "- " + mdLink("workflow `"+safeName(r.Workflow)+"`", r.URL)
 	if len(jobs) > 0 {
-		line += ", cancelled jobs: " + strings.Join(jobs, ", ")
+		kind := "cancelled"
+		if lost {
+			kind = "failed"
+		}
+		line += ", " + kind + " jobs: " + strings.Join(jobs, ", ")
 	}
 	if more > 0 {
 		line += fmt.Sprintf(" and %d more", more)
 	}
 	return line
+}
+
+// rerunReason is what happened to the CI of a head, and the word for its runs.
+func rerunReason(runs []rerunRun) (what, kind string) {
+	lost := slices.ContainsFunc(runs, func(r rerunRun) bool { return r.cause() == rerunLost })
+	cancelled := slices.ContainsFunc(runs, func(r rerunRun) bool { return r.cause() == rerunCancelled })
+	switch {
+	case lost && cancelled:
+		return "CI was cancelled, or lost its runner or its Docker daemon,", "runs"
+	case lost:
+		return "CI lost its runner or its Docker daemon", "runs"
+	}
+	return "CI was cancelled", "cancelled runs"
 }
 
 // rerunBody is the 🤖 comment of a head the engine acted on (FR-5, FR-6): the runs it reruns, then the ones it
@@ -487,7 +557,7 @@ func rerunBody(p ciRerun) string {
 	var rerun, not strings.Builder
 	record := make([]string, 0, len(p.runs))
 	for _, r := range p.runs {
-		record = append(record, fmt.Sprintf("%d:%d:%s:%s", r.ID, r.end(), rerunCancelled, r.outcome))
+		record = append(record, fmt.Sprintf("%d:%d:%s:%s", r.ID, r.end(), r.cause(), r.outcome))
 		if r.outcome == rerunAsked {
 			rerun.WriteString(rerunLine(r) + "\n")
 			continue
@@ -495,14 +565,15 @@ func rerunBody(p ciRerun) string {
 		fmt.Fprintf(&not, "%s. Not rerun: %s. **To do:** %s.\n", rerunLine(r), r.why, r.action)
 	}
 	var b strings.Builder
+	what, kind := rerunReason(p.runs)
 	if rerun.Len() > 0 {
-		fmt.Fprintf(&b, "🤖 **CI rerun by the engine** (`autonomy: auto`): CI was cancelled on the head `%s` of %s, so the engine reruns it, whole. It does so once for each head.\n\n%s", shortSHA(p.sha), p.pr.URL, rerun.String())
+		fmt.Fprintf(&b, "🤖 **CI rerun by the engine** (`autonomy: auto`): %s on the head `%s` of %s, so the engine reruns it, whole. It does so once for each head.\n\n%s", what, shortSHA(p.sha), p.pr.URL, rerun.String())
 		if not.Len() > 0 {
-			fmt.Fprintf(&b, "\nThe engine does not rerun the other cancelled runs:\n\n%s", not.String())
+			fmt.Fprintf(&b, "\nThe engine does not rerun the other %s:\n\n%s", kind, not.String())
 		}
 		b.WriteString("\nTo steer: `/ai stop` pauses the ticket, or add `--autonomy guided` to your next command so that the engine reruns no CI.\n")
 	} else {
-		fmt.Fprintf(&b, "🤖 **CI not rerun** (`autonomy: auto`): CI was cancelled on the head `%s` of %s, and the engine does not rerun it.\n\n%s", shortSHA(p.sha), p.pr.URL, not.String())
+		fmt.Fprintf(&b, "🤖 **CI not rerun** (`autonomy: auto`): %s on the head `%s` of %s, and the engine does not rerun it.\n\n%s", what, shortSHA(p.sha), p.pr.URL, not.String())
 	}
 	fmt.Fprintf(&b, "\n"+ciRerunRecordFmt, p.is.Number, p.sha, strings.Join(record, ","))
 	return b.String()
@@ -511,10 +582,14 @@ func rerunBody(p ciRerun) string {
 // rerunUselessBody is the comment on a head whose rerun did not help (FR-6); sayOnce adds its marker.
 func rerunUselessBody(p ciRerun) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "🤖 **The CI rerun did not help** (`autonomy: auto`): the engine reran the cancelled CI of the head `%s` of %s, and does not rerun it a second time.\n\n", shortSHA(p.sha), p.pr.URL)
+	fmt.Fprintf(&b, "🤖 **The CI rerun did not help** (`autonomy: auto`): the engine reran the CI of the head `%s` of %s, and does not rerun it a second time.\n\n", shortSHA(p.sha), p.pr.URL)
 	for _, r := range p.runs {
 		fmt.Fprintf(&b, "%s: %s.\n", rerunLine(r), r.why)
 	}
-	fmt.Fprintf(&b, "\n**To do:** %s.", nextactions.Hold{Kind: nextactions.HoldCICancelled}.Action())
+	kind := nextactions.HoldCICancelled
+	if slices.ContainsFunc(p.runs, func(r rerunRun) bool { return r.cause() == rerunLost }) {
+		kind = nextactions.HoldCILost
+	}
+	fmt.Fprintf(&b, "\n**To do:** %s.", nextactions.Hold{Kind: kind}.Action())
 	return b.String()
 }

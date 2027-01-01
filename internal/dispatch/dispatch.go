@@ -137,9 +137,10 @@ type Service struct {
 	// kept apart from T, so that nothing else can merge; only cmd/harness sets it, and without it nothing
 	// merges.
 	Merges forge.Merges
-	// Reruns starts a cancelled CI again under `auto` (StartCIReruns, #822). It is kept apart from T, so that
-	// no agent job can ask for a rerun: only the reconcile's wiring in cmd/harness sets it. It also tells the
-	// facts that the job is the reconcile, where a kill switch that is not known holds the rerun (planRerun).
+	// Reruns starts a CI that was cancelled or lost its runner again under `auto` (StartCIReruns, #822, #823).
+	// It is kept apart from T, so that no agent job can ask for a rerun: only the reconcile's wiring in
+	// cmd/harness sets it. It also tells the facts that the job is the reconcile, where a kill switch that is not
+	// known holds the rerun (planRerun).
 	Reruns forge.Reruns
 	// Copy gets a working copy of its own, apart from the agents' checkout, for MergeReady: to read what
 	// an approval covers, and to merge the parent branch into the other parts.
@@ -231,6 +232,10 @@ type Service struct {
 	// trials holds whether each trial merge of this job conflicted, by the pull request and the tip of its
 	// base (autoTrigger.record).
 	trials map[string]bool
+	// ciJudged is what the logs that this job read said of the failed CI of a ticket, and ciUnread the tickets
+	// whose CI StartCIReruns could not read: no fix round starts there before the next reconcile (#823).
+	ciJudged map[int64]ciJudged
+	ciUnread map[int64]bool
 }
 
 // errAskBudget declines `--budget` on `/ai ask`: answers never stop at the ticket budget.

@@ -155,7 +155,8 @@ func (r reconciler) run(ctx context.Context) error {
 	if err := reconcileParts(ctx, r.partsDone, engine, r.getenv("HARNESS_PAUSED"), r.log); err != nil {
 		partErrs = append(partErrs, err)
 	}
-	// Under `auto`, a cancelled CI is rerun, once for each head (#822). Then a failed CI on a head the
+	// Under `auto`, a CI that was cancelled, or whose logs show that it lost its runner (#823), is rerun, once
+	// for each head (#822). Then a CI that failed for another reason on a head the
 	// engine pushed, or on one that only merges the base on top of it, starts a fix round (#557, #658). The
 	// working copy is cloned for the second kind only.
 	if engine == nil {
@@ -165,7 +166,7 @@ func (r reconciler) run(ctx context.Context) error {
 		if err != nil {
 			partErrs = append(partErrs, fmt.Errorf("CI reruns: %w", err))
 		}
-		if _, err := fmt.Fprintf(r.stdout, "reran %d cancelled CI run(s)\n", rerun); err != nil {
+		if _, err := fmt.Fprintf(r.stdout, "reran %d CI run(s)\n", rerun); err != nil {
 			return err
 		}
 		started, err := engine.StartCIFixes(ctx, sharedCopy)

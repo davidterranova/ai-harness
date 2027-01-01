@@ -276,9 +276,9 @@ func neutralise(text string) string {
 	return text
 }
 
-// anyHold finds the line that keeps when a hold began (nextactions.Answer.Dated) and the mark of its alert
-// (heldFmt), which only the engine writes.
-var anyHold = regexp.MustCompile(`(?i)ai-harness:(?:hold|held)\b`)
+// anyHold finds the lines of the block that keep when a hold began (nextactions.Answer.Dated) and what the logs of
+// a failed CI said (nextactions.CIJudgement), and the mark of a hold's alert (heldFmt), which only the engine writes.
+var anyHold = regexp.MustCompile(`(?i)ai-harness:(?:(?:hold|held)\b|ci-judged)`)
 
 // anyDeferral finds the deferral markers, which only the engine writes.
 var anyDeferral = regexp.MustCompile(`(?i)ai-harness:deferred`)

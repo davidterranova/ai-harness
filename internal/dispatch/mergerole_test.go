@@ -61,7 +61,7 @@ func TestOnlyTheReconcileReruns(t *testing.T) {
 		"claimCIRerun":  {"ciRerunTicket"},
 		"ciRerunTicket": {"StartCIReruns"},
 		"StartCIReruns": {"run"}, // reconciler.run, of cmd/harness
-		"Reruns":        {"StartCIReruns", "askReruns", "forReconcile", filepath.Join("internal", "dispatch", "dispatch.go"), "planRerun", "planRerun"},
+		"Reruns":        {"StartCIReruns", "askReruns", "failureSettled", "forReconcile", filepath.Join("internal", "dispatch", "dispatch.go"), "planRerun", "planRerun"},
 	})
 }
 
