@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/memwatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
@@ -538,7 +539,7 @@ func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFi
 		cmd.Stdout = io.MultiWriter(&stdout, tw)
 		defer tw.flush()
 	}
-	err := runAndReap(cmd)
+	err := runAndReap(ctx, cmd)
 	if errors.Is(err, syscall.E2BIG) {
 		// The arguments and the environment together are too large, though no argument is alone.
 		return Result{}, &StartError{Reason: "the command line and the environment of claude are too large", Err: err}
@@ -572,9 +573,14 @@ func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFi
 // checkout after Run returns: not before the engine discards, hands off or commits, nor during the next
 // call (#445, FR-12). A stopped context kills the whole group, not the CLI alone. While the CLI runs,
 // the orphans that have exited are collected (collect), and that ends before the reap starts (#697).
-func runAndReap(cmd *exec.Cmd) error {
+// Before each kill, and once the CLI has exited, it signals the end of the processes to ctx, for the
+// memory measurement (#816).
+func runAndReap(ctx context.Context, cmd *exec.Cmd) error {
 	startOwnGroup(cmd)
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.Cancel = func() error {
+		memwatch.ProcessesEnded(ctx)
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 	before := strays()
 	stop := collect(before)
 	if err := start(cmd); err != nil {
@@ -583,6 +589,7 @@ func runAndReap(cmd *exec.Cmd) error {
 	}
 	pid := cmd.Process.Pid
 	err := cmd.Wait()
+	memwatch.ProcessesEnded(ctx)
 	stop()
 	untrack(pid)
 	reap(pid, before)

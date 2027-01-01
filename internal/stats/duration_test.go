@@ -307,7 +307,7 @@ func TestTicketCauses(t *testing.T) {
 			cells := ticketCells(t, r)
 			for column, key := range map[string]string{"failed_turn_limit": "turn_limit", "failed_timeout": "timeout", "failed_job_deadline": "job_deadline",
 				"failed_checks": "checks", "failed_report": "report", "failed_cannot_start": "cannot_start", "failed_other": "other",
-				"failed_not_recorded": NotRecorded, "failed_older_engine": OlderEngine, "failed_never_reported": NeverReported} {
+				"failed_not_recorded": NotRecorded, "failed_older_engine": OlderEngine, "failed_never_reported": NeverReported, "failed_memory": "memory"} {
 				if _, ok := got[key]; !ok || cells[column] != strconv.Itoa(tt.want[key]) {
 					t.Errorf("csv %s = %q, json key %q present %t; want %d", column, cells[column], key, ok, tt.want[key])
 				}
@@ -325,6 +325,7 @@ func TestTheMarkdownHasNoDurations(t *testing.T) {
 			rows[i].DurationS, rows[i].RunsWithoutDuration = 12.5, 1
 			rows[i].OpenedAt, rows[i].ClosedAt = from, to
 			rows[i].FailedByCause = map[string]int{"checks": 1}
+			rows[i].Memory = Memory{PeakBytes: new(int64), LimitBytes: new(int64), Scope: "job", PressureS: new(float64)}
 		}
 	}
 	for _, rows := range [][]Total{r.ByAgent, r.ByWorkflow, r.ByWeek} {

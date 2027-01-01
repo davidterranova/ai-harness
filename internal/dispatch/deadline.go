@@ -222,7 +222,7 @@ func (s *Service) logNotStarted(msg string, number int64, a agent.Agent, g *resu
 // the latest call's text and session, also with an error.
 func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t task, g *resumeGate, resume string) (agent.Result, error) {
 	if g == nil {
-		g = &resumeGate{}
+		g = &resumeGate{memory: s.newMemory()}
 	}
 	ctx, closeTexts := s.openTexts(ctx) // a run that opened none owns this call's texts
 	defer closeTexts()
@@ -450,15 +450,18 @@ func (s *Service) logDelegation(a agent.Agent, d agent.Delegation) {
 // runCheck runs one project check, no longer than the job deadline; the check's own limit that ends
 // earlier still applies. A check the deadline stopped returns a *jobDeadlineError, which callers must
 // not count as a failing check (FR-7). An agent controls what a check prints, so the engine's markers in
-// the output are neutralised here, before any of it is posted (#724, NFR-3).
-func (s *Service) runCheck(ctx context.Context, command string) (string, error) {
+// the output are neutralised here, before any of it is posted (#724, NFR-3). The memory of the run of gate g
+// is measured meanwhile; nil measures none (#816).
+func (s *Service) runCheck(ctx context.Context, g *resumeGate, command string) (string, error) {
 	if s.jobOver() {
 		return "", &jobDeadlineError{timeout: s.JobTimeout}
 	}
 	ctx, cancel := s.withDeadline(ctx)
 	defer cancel()
-	out, err := s.States.Checks(ctx, s.Dir, command)
-	return neutralise(out), s.stopped(err)
+	watched, done := g.watch(ctx, true)
+	out, err := s.States.Checks(watched, s.Dir, command)
+	done()
+	return neutralise(out), ofWork(s.stopped(err))
 }
 
 // jobStopMessage is the report of a run the job deadline stopped.
