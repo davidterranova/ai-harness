@@ -422,7 +422,11 @@ func waitingFlags(cmd Command) string {
 // not of this repository, a person does, once the reconcile says that they are closed (tellClosedElsewhere).
 func startsLater(open forge.Blockers) string {
 	if open.Elsewhere() {
-		return "A comment here says when they are all closed: comment `/ai start` then, since the harness cannot see whether an issue of another repository closed with a merge."
+		text := "A comment here says when they are all closed: comment `/ai start` then, since the harness cannot see whether an issue of another repository closed with a merge."
+		if slices.ContainsFunc(open, forge.Blocker.Unread) {
+			text += " That comment cannot come while the bot cannot read a blocker: give the bot read access to its repository, or remove the dependency."
+		}
+		return text
 	}
 	return "It starts on its own once they are all closed with a merge."
 }

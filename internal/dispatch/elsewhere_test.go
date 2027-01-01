@@ -19,6 +19,7 @@ const noMergeSeen = "<!-- ai-harness:unmerged-blocker #"
 
 func TestStartWaitsForABlockerElsewhere(t *testing.T) {
 	later := "A comment here says when they are all closed: comment `/ai start` then"
+	access := "give the bot read access to its repository, or remove the dependency"
 	tests := map[string]struct {
 		from, cmd string
 		blocker   forge.Blocker
@@ -29,7 +30,7 @@ func TestStartWaitsForABlockerElsewhere(t *testing.T) {
 		"/ai approve --start": {from: "refinement", cmd: "/ai approve --start", blocker: openElsewhere,
 			want: []string{"⏳ Not started: this ticket waits for o/other#20", later}},
 		"one that cannot be read": {from: "todo", cmd: "/ai start", blocker: forge.Blocker{Open: true},
-			want: []string{"⏳ This ticket waits for a blocker that the bot's token cannot read", later}},
+			want: []string{"⏳ This ticket waits for a blocker that the bot's token cannot read", later, access}},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -47,6 +48,9 @@ func TestStartWaitsForABlockerElsewhere(t *testing.T) {
 					t.Errorf("reply misses %q:\n%s", w, reply)
 				}
 			}
+			if !tt.blocker.Unread() && strings.Contains(reply, access) {
+				t.Errorf("reply asks for access to a blocker that can be read:\n%s", reply)
+			}
 			if strings.Contains(reply, "on its own") {
 				t.Errorf("reply promises a start on its own:\n%s", reply)
 			}
@@ -56,17 +60,28 @@ func TestStartWaitsForABlockerElsewhere(t *testing.T) {
 
 // The engine's own move is held too, and its note names the blocker.
 func TestTheEngineStartWaitsForABlockerElsewhere(t *testing.T) {
-	e := newUXEnv(t, 13, project.AutonomyAuto, notNeededBody())
-	e.mem.AddIssue(20, false)
-	e.mem.SetBlockedElsewhere(5, openElsewhere)
-	e.answered("ok")
-
-	report := e.round(uxDesign)
-
-	if got := statusOf(t, e.mem); got != "status/todo" {
-		t.Errorf("status = %s, want status/todo", got)
+	tests := map[string]struct {
+		blocker forge.Blocker
+		want    string
+	}{
+		"named":                   {openElsewhere, "it waits for o/other#20, the open issues that block it; a comment says when they are all closed"},
+		"one that cannot be read": {forge.Blocker{Open: true}, "a comment says when they are all closed, which needs the bot to have read access"},
 	}
-	wantAll(t, report, "it waits for o/other#20, the open issues that block it; a comment says when they are all closed", waitingMarker(5))
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			e := newUXEnv(t, 13, project.AutonomyAuto, notNeededBody())
+			e.mem.AddIssue(20, false)
+			e.mem.SetBlockedElsewhere(5, tt.blocker)
+			e.answered("ok")
+
+			report := e.round(uxDesign)
+
+			if got := statusOf(t, e.mem); got != "status/todo" {
+				t.Errorf("status = %s, want status/todo", got)
+			}
+			wantAll(t, report, tt.want, waitingMarker(5))
+		})
+	}
 }
 
 // The close of a blocker elsewhere starts no job here: the reconcile says so, once, and starts nothing.
@@ -143,17 +158,42 @@ func TestTheReconcileTellsAPartThatABlockerElsewhereClosed(t *testing.T) {
 
 // The close of the local issue with the number of a blocker elsewhere does not concern the ticket.
 func TestTheCloseOfALocalIssueIsNotThatOfABlockerElsewhere(t *testing.T) {
-	mem, svc, runner := moveSetup(t, "feature@6", "todo")
-	mem.AddIssue(20, true)
-	mem.SetBlockedElsewhere(5, openElsewhere)
-	command(t, mem, svc, "/ai start")
-	svc.opened, svc.waited = nil, nil
-	closeMergedPull(t, mem, 20, "main")
-	mem.SetOpen(20, false)
+	for name, now := range map[string]forge.Blocker{"still open": openElsewhere, "closed too": closedElsewhere} {
+		t.Run(name, func(t *testing.T) {
+			mem, svc, runner := moveSetup(t, "feature@6", "todo")
+			mem.AddIssue(20, true)
+			mem.SetBlockedElsewhere(5, openElsewhere)
+			command(t, mem, svc, "/ai start")
+			svc.opened, svc.waited = nil, nil
+			mem.SetBlockedElsewhere(5, now)
+			closeMergedPull(t, mem, 20, "main")
+			mem.SetOpen(20, false)
+			before := len(mustComments(t, mem, 5))
 
-	agentsJob(t, svc, 20)
+			agentsJob(t, svc, 20)
 
-	if got := statusOf(t, mem); got != "status/todo" || len(runner.tasks) != 0 {
-		t.Errorf("ticket is in %s after %d agent runs, want status/todo and none", got, len(runner.tasks))
+			if got := statusOf(t, mem); got != "status/todo" || len(runner.tasks) != 0 {
+				t.Errorf("ticket is in %s after %d agent runs, want status/todo and none", got, len(runner.tasks))
+			}
+			if got := mustComments(t, mem, 5); len(got) != before {
+				t.Errorf("the close posted a comment:\n%s", joinBodies(got[before:]))
+			}
+		})
+	}
+}
+
+// The same for a part recorded as waiting on its split ticket.
+func TestTheCloseOfALocalIssueIsNotThatOfAPartsBlockerElsewhere(t *testing.T) {
+	e := newMergeEnv(t)
+	e.waiting(8)
+	e.mem.SetBlockedElsewhere(8, closedElsewhere)
+	e.mem.AddIssue(20, false)
+	before := len(mustComments(t, e.mem, 8))
+
+	agentsJob(t, e.svc, 20)
+
+	e.wantStatus(8, "status/todo")
+	if got := mustComments(t, e.mem, 8); len(got) != before {
+		t.Errorf("the close posted a comment:\n%s", joinBodies(got[before:]))
 	}
 }

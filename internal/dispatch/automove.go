@@ -258,6 +258,9 @@ func (s *Service) autoStart(ctx context.Context, number int64, w workflow.Workfl
 		if open.Elsewhere() {
 			then = "a comment says when they are all closed"
 		}
+		if slices.ContainsFunc(open, forge.Blocker.Unread) {
+			then += ", which needs the bot to have read access to the repository of the blocker it cannot read, or that dependency removed"
+		}
 		res := autoResult{from: todo, event: workflow.EventAutoStarted, waiting: open,
 			held: fmt.Sprintf("it waits for %s, the open issues that block it; %s", open, then)}
 		s.leftWaiting(number, open)

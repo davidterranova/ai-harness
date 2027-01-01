@@ -226,6 +226,11 @@ func TestWhichBlockersAreMissing(t *testing.T) {
 			mergeTicket(t, mem, 8, "main")
 			mem.DeleteIssue(8)
 		}},
+		{name: "#801: elsewhere, with the number of an issue here that is merged into the trunk", setup: func(t *testing.T, mem *forge.Memory) {
+			mem.AddIssue(20, false)
+			mergeTicket(t, mem, 20, "main")
+			mem.SetBlockedElsewhere(6, closedElsewhere)
+		}},
 		{name: "a sibling merged into the same parent branch", setup: func(t *testing.T, mem *forge.Memory) {
 			mem.LinkPart(8, 5)
 			mergeTicket(t, mem, 8, parentBranchOf5)

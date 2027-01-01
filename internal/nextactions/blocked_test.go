@@ -223,6 +223,7 @@ func TestFillBlocked(t *testing.T) {
 		closed, part   bool
 		blockers       []int64
 		mutual         bool // #8 blocks #21 in return
+		elsewhere      map[int64]forge.Blocker
 		failList       int64
 		failPart       bool
 		want           Blocked
@@ -241,6 +242,12 @@ func TestFillBlocked(t *testing.T) {
 		"the list cannot be read":     {ref: feature, state: "architecture", blockers: []int64{20}, failList: 8, lists: 1, warns: true},
 		"the parent cannot be read":   {ref: feature, state: "architecture", blockers: []int64{20}, failPart: true, lists: 1, parents: 1, warns: true},
 		"one cycle check fails":       {ref: feature, state: "architecture", blockers: []int64{20, 21}, mutual: true, failList: 20, want: Blocked{By: local(20, 21), Mutual: []int64{21}}, lists: 3, parents: 1, warns: true},
+		"#801: the ticket blocks the issue here with the number of its blocker elsewhere": {ref: feature, state: "architecture", mutual: true,
+			elsewhere: map[int64]forge.Blocker{8: {Repo: "o/other", Number: 21, Open: true}},
+			want:      Blocked{By: forge.Blockers{{Repo: "o/other", Number: 21, Open: true}}}, lists: 1, parents: 1},
+		"#801: an issue elsewhere with the ticket's number blocks its blocker": {ref: feature, state: "architecture", blockers: []int64{21},
+			elsewhere: map[int64]forge.Blocker{21: {Repo: "o/other", Number: 8, Open: true}},
+			want:      Blocked{By: local(21)}, lists: 2, parents: 1},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -262,6 +269,9 @@ func TestFillBlocked(t *testing.T) {
 			}
 			if tt.mutual {
 				block(21, 8)
+			}
+			for n, b := range tt.elsewhere {
+				mem.SetBlockedElsewhere(n, b)
 			}
 			mem.DeleteIssue(40)
 			f := &blockedReads{partsFail: partsFail{Memory: mem, partOf: tt.failPart}, failList: tt.failList}
