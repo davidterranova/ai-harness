@@ -366,6 +366,80 @@ func TestNoRoundStartsBeforeTheLogsAreJudged(t *testing.T) {
 	e.wantRounds(0)
 }
 
+// FR-1, FR-3, EC-4: a run that ends after StartCIReruns checked the ticket starts no round in that pass. The next
+// reconcile reads its logs and settles it.
+func TestARunThatEndsBetweenTheStepsStartsNoRound(t *testing.T) {
+	again := cancelledAt.Add(time.Hour)
+	running := func(e *ciLossEnv) {
+		e.mem.SetRun(forge.Run{ID: 900, Status: forge.RunInProgress, Commit: shaA, Workflow: "ci.yaml"})
+		e.mem.SetJobs(900, []forge.Job{{ID: 9000, RunID: 900, Name: "job0", Status: forge.RunInProgress}})
+	}
+	lost := func(e *ciLossEnv) { e.failed(900, "ci.yaml", dockerLog) }
+	tests := map[string]struct {
+		before                       func(*ciLossEnv)
+		log                          string
+		readBefore                   []int64
+		asked                        []int64
+		rounds, records, told, reads int
+	}{
+		"a first loss":                       {before: running, log: dockerLog, asked: []int64{900}, records: 1, reads: 1},
+		"a first failure on the code":        {before: running, log: codeLog, rounds: 1, reads: 1},
+		"a loss after the rerun":             {before: lost, log: dockerLog, readBefore: []int64{9000}, asked: []int64{900}, records: 1, told: 1, reads: 2},
+		"a failure on the code after a loss": {before: lost, log: codeLog, readBefore: []int64{9000}, asked: []int64{900}, rounds: 1, records: 1, reads: 2},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			e := newCILossEnv(t)
+			ctx := context.Background()
+			tt.before(e)
+			if _, err := e.svc.StartCIReruns(ctx); err != nil {
+				t.Fatal(err)
+			}
+			failedRun(e.mem, 900, shaA, "ci.yaml", again, tt.log)
+			if n, err := e.svc.StartCIFixes(ctx, e.copy.open); err != nil || n != 0 {
+				t.Errorf("started %d rounds, %v, want none before the log is read", n, err)
+			}
+			e.wantRounds(0)
+			e.wantRead(tt.readBefore...)
+			if want := "the CI changed since its logs were read"; !strings.Contains(e.logs.String(), want) {
+				t.Errorf("the log lacks %q:\n%s", want, e.logs)
+			}
+
+			e.reconcile()
+			e.wantAsked(tt.asked...)
+			e.wantRounds(tt.rounds)
+			e.wantTold(tt.records, tt.told)
+			e.wantRead(slices.Repeat([]int64{9000}, tt.reads)...)
+		})
+	}
+}
+
+// A failure on the code starts its round in the same pass, also when the description cannot keep the result, and
+// in a job where StartCIReruns judges nothing.
+func TestAJudgedFailureStartsItsRoundAtOnce(t *testing.T) {
+	tests := map[string]struct {
+		arrange func(*testing.T, *ciLossEnv)
+		read    []int64
+	}{
+		"the description cannot keep the result": {func(t *testing.T, e *ciLossEnv) {
+			if err := e.mem.EditIssueBody(context.Background(), 4, "text "+nextactions.Begin); err != nil {
+				t.Fatal(err)
+			}
+		}, []int64{9000}},
+		"no rerun in this job": {func(_ *testing.T, e *ciLossEnv) { e.svc.Reruns = nil }, nil},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			e := newCILossEnv(t)
+			tt.arrange(t, e)
+			e.failed(900, "ci.yaml", codeLog)
+			e.reconcile()
+			e.wantRounds(1)
+			e.wantRead(tt.read...)
+		})
+	}
+}
+
 // TD-9: a description that cannot keep the result starts no round in this pass, and costs one more read.
 func TestALossThatTheDescriptionCannotKeep(t *testing.T) {
 	e := newCILossEnv(t)

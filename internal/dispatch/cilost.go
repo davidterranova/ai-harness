@@ -118,6 +118,24 @@ func (s *Service) failedOnlyByLoss(ctx context.Context, is forge.Issue, comments
 	return err == nil && allLost(runs), err
 }
 
+// failureSettled tells whether the logs of every failed run of head sha were judged for the result it shows now, and
+// one failed on the code. A run can end, or fail again, after StartCIReruns checked the ticket: a fix round waits for
+// the next reconcile to judge it (FR-1). A ticket that StartCIReruns does not judge is settled. Only the step that acts
+// asks: ciFixCheck also answers jobs that read no log.
+func (s *Service) failureSettled(ctx context.Context, is forge.Issue, sha string) (bool, error) {
+	if s.Reruns == nil { // StartCIReruns judges nothing
+		return true, nil
+	}
+	p, err := s.ciRerunCheck(ctx, is)
+	if err != nil {
+		return false, err
+	}
+	if p.sha == "" { // the check left the ticket out before it read its head
+		return true, nil
+	}
+	return p.sha == sha && !anyNotJudged(p.failed) && !allLost(p.failed), nil
+}
+
 // judgeCI reads the logs of the failed runs of p that are not judged yet, one log at a time, and keeps what they
 // said. A log that cannot be read or is empty is not recognised (EC-1).
 func (s *Service) judgeCI(ctx context.Context, p ciRerun) {

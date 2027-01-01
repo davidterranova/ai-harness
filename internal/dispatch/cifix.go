@@ -462,6 +462,13 @@ func (s *Service) ciFixTicket(ctx context.Context, is forge.Issue, lazy *lazyCop
 	}
 	p, err := s.ciFixCheck(ctx, is, lazy)
 	head = p.c.sha
+	if err == nil && p.outcome != "" {
+		var settled bool
+		if settled, err = s.failureSettled(ctx, is, head); err == nil && !settled {
+			s.logNoCIFix(p.c, "the CI changed since its logs were read: the next reconcile checks it")
+			return false, head, nil
+		}
+	}
 	var unread *ciFixUnread
 	if errors.As(err, &unread) {
 		args := append([]any{"issue", is.Number, "head", head}, unread.args...)
