@@ -58,6 +58,8 @@ type Result struct {
 	Status       Status        `json:"status"`
 	Improvements []Improvement `json:"improvements"`
 	Unchecked    []Unchecked   `json:"unchecked"`
+	// Note explains the result to a person, when the lists alone would surprise. It is in the text only.
+	Note string `json:"-"`
 }
 
 // outcome is what one check gives: an improvement, else the reasons why it could not be done, else
@@ -142,10 +144,13 @@ var headlines = map[Status]string{
 	StatusNone:         "there is nothing to improve.",
 }
 
-// text is the result for a person, with every field of the JSON.
+// text is the result for a person, with every field of the JSON and the note.
 func (r Result) text() []byte {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "Status: %s: %s\n", r.Status, headlines[r.Status])
+	if r.Note != "" {
+		fmt.Fprintf(&b, "%s\n", r.Note)
+	}
 	for _, i := range r.Improvements {
 		fmt.Fprintf(&b, "\n%s\n", i.ID)
 		fmt.Fprintf(&b, "  Found: %s\n", i.Found)

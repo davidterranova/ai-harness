@@ -12,8 +12,9 @@ import (
 
 // The flags of `harness advise` that a reason or an error names.
 const (
-	FlagPlatform   = "platform"
-	FlagUnreadable = "unreadable"
+	FlagPlatform      = "platform"
+	FlagDefaultBranch = "default-branch"
+	FlagUnreadable    = "unreadable"
 )
 
 // Input is what the files do not tell.
@@ -35,7 +36,12 @@ var checks = []struct {
 	run func(setup) outcome
 }{
 	{RunnersShared, runnersShared},
+	{CIWorkflowsUnset, ciWorkflowsUnset},
+	{CIWorkflowsUnknown, ciWorkflowsUnknown},
 }
+
+// ownSetup explains the result for the repository of the harness itself.
+const ownSetup = "This is the setup of ai-harness itself: its workflows are written by hand and run the runner image of its main branch, so no check applies."
 
 // Run judges the setup in fsys, laid out as in the repository. It fails only when there is no setup to
 // judge.
@@ -46,8 +52,12 @@ func Run(fsys fs.FS, in Input) (Result, error) {
 	}
 	// Both lists are always present in the JSON.
 	r := Result{Improvements: []Improvement{}, Unchecked: []Unchecked{}}
-	for _, c := range checks {
-		r.add(c.id, c.run(s))
+	if s.workflows.runMainImage() {
+		r.Note = ownSetup
+	} else {
+		for _, c := range checks {
+			r.add(c.id, c.run(s))
+		}
 	}
 	r.settle()
 	return r, nil

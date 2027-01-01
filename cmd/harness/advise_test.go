@@ -259,7 +259,7 @@ func TestAdvisePlatformReachesTheChecks(t *testing.T) {
 	}{
 		{"gitea", []string{"--platform", "gitea"}, advise.StatusImprovements, []advise.ID{advise.RunnersShared}, nil},
 		{"github", []string{"--platform", "github"}, advise.StatusNone, nil, nil},
-		{"not given", nil, advise.StatusIncomplete, nil, []advise.ID{advise.RunnersShared}},
+		{"not given", nil, advise.StatusIncomplete, nil, []advise.ID{advise.RunnersShared, advise.CIWorkflowsUnset}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -285,8 +285,60 @@ func TestAdvisePlatformReachesTheChecks(t *testing.T) {
 	}
 }
 
-// TestAdviseFlagsFillTheInput: the value of each fact the caller gives is in the input of the checks, also
-// those that no check uses yet (FR-17, FR-18).
+// TestAdviseOnThisRepository: the repository's own workflows are written by hand, so there is nothing to
+// improve, and the text says why (AC-25).
+func TestAdviseOnThisRepository(t *testing.T) {
+	args := []string{"--dir", filepath.Join("..", ".."), "--platform", "gitea", "--default-branch", "main"}
+	text, _, err := advised(t, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Status: none", "ai-harness itself", "written by hand"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the text lacks %q:\n%s", want, text)
+		}
+	}
+	stdout, _, err := advised(t, append(args, "--format", "json")...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "{\n  \"status\": \"none\",\n  \"improvements\": [],\n  \"unchecked\": []\n}\n"; stdout != want {
+		t.Errorf("json = %s\nwant %s", stdout, want)
+	}
+}
+
+// TestAdviseFlagsReachTheCIChecks: --default-branch and --private reach the checks of ci_workflows (FR-17).
+func TestAdviseFlagsReachTheCIChecks(t *testing.T) {
+	dir := adviseSetup(t, "")
+	file := filepath.Join(dir, ".github", "workflows", "ci.yaml")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("name: ci\non:\n  pull_request:\n    branches: [main]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no branch", nil, "give --default-branch"},
+		{"branch", []string{"--default-branch", "main"}, "ci (.github/workflows/ci.yaml)"},
+		{"another branch", []string{"--default-branch", "dev"}, "Status: none"},
+		{"private", []string{"--default-branch", "main", "--private"}, "billed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout, _, err := advised(t, append([]string{"--dir", dir, "--platform", "github"}, tt.args...)...)
+			if err != nil || !strings.Contains(stdout, tt.want) {
+				t.Errorf("err = %v, the text lacks %q:\n%s", err, tt.want, stdout)
+			}
+		})
+	}
+}
+
+// TestAdviseFlagsFillTheInput: the value of each fact the caller gives is in the input of the checks
+// (FR-17, FR-18).
 func TestAdviseFlagsFillTheInput(t *testing.T) {
 	tests := []struct {
 		name string

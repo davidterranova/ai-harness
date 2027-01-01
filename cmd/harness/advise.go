@@ -39,7 +39,7 @@ func adviseFlags(stderr io.Writer) (*flag.FlagSet, *adviseOptions) {
 		opt.input.Platform = v
 		return nil
 	})
-	fs.Func("default-branch", "default branch of the repository", func(v string) error {
+	fs.Func(advise.FlagDefaultBranch, "default branch of the repository", func(v string) error {
 		if v == "" {
 			return errors.New("the name is empty")
 		}
