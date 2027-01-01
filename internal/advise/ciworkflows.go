@@ -34,9 +34,11 @@ func ciWorkflowsUnset(s setup) outcome {
 		return outcome{reasons: doubts}
 	}
 	found := fmt.Sprintf("%s has no ci_workflows, and these workflows start for a pull request of the harness: %s", ProjectFile, strings.Join(ci.labels(), ", "))
-	if len(ci.unread) > 0 {
-		found += ". Not compared: " + strings.Join(ci.unread, "; ")
+	// generated-files-outdated leaves the trigger to this entry (EC-14 of #800).
+	if names, present, _ := s.workflows.runTrigger(); present {
+		found += fmt.Sprintf(". %s already has a workflow_run trigger, on %s, which `harness upgrade` overwrites", harnessFile+generatedExt, orNone(labelText(names), "no workflow"))
 	}
+	found += notCompared(ci.unread)
 	return outcome{improvement: s.upgradeFirst(onboard.FirstWithCIWorkflows, Improvement{
 		Found:   found,
 		Why:     unsetWhy(s),

@@ -5,6 +5,7 @@
 package version
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 )
@@ -75,6 +76,15 @@ func Parse(s string) (Parsed, bool) {
 		n[i] = v
 	}
 	return Parsed{Major: n[0], Minor: n[1], Patch: n[2], Commit: m[4]}, true
+}
+
+// String is the build version as Parse reads it.
+func (p Parsed) String() string {
+	s := fmt.Sprintf("v%d.%d.%d", p.Major, p.Minor, p.Patch)
+	if p.Commit != "" {
+		s += devSuffix + p.Commit
+	}
+	return s
 }
 
 // Compare orders p and q: -1, 0 or +1. The release numbers come first; for the same release, a stamped

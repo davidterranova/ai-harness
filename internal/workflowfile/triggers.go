@@ -99,9 +99,29 @@ func StartsForPull(content, head, base string) (Start, error) {
 	return out, nil
 }
 
-// workflowEvents reads the `on` key of a workflow file: one event, a list of events, or a map of events
-// to their filters. The filters are read for pullEvents only.
+// workflowEvents reads the events of a workflow file with their filters, which are read for pullEvents
+// only.
 func workflowEvents(content string) (map[string]eventFilters, error) {
+	configs, err := eventConfigs(content)
+	if err != nil {
+		return nil, err
+	}
+	events := make(map[string]eventFilters, len(configs))
+	for name, config := range configs {
+		var f eventFilters
+		if slices.Contains(pullEvents, name) && config.Kind != 0 {
+			if err := config.Decode(&f); err != nil {
+				return nil, fmt.Errorf("the event %s: %w", name, err)
+			}
+		}
+		events[name] = f
+	}
+	return events, nil
+}
+
+// eventConfigs reads the `on` key of a workflow file: one event, a list of events, or a map of events to
+// their configuration, which is the zero node for an event without any.
+func eventConfigs(content string) (map[string]yaml.Node, error) {
 	var file struct {
 		On yaml.Node `yaml:"on"`
 	}
@@ -109,36 +129,26 @@ func workflowEvents(content string) (map[string]eventFilters, error) {
 		return nil, err
 	}
 	on := resolve(&file.On)
-	events := map[string]eventFilters{}
+	configs := map[string]yaml.Node{}
 	switch {
 	case on.Kind == yaml.ScalarNode && on.ShortTag() == "!!str":
-		events[on.Value] = eventFilters{}
+		configs[on.Value] = yaml.Node{}
 	case on.Kind == yaml.SequenceNode:
 		var names []string
 		if err := on.Decode(&names); err != nil {
 			return nil, fmt.Errorf("the `on` key: %w", err)
 		}
 		for _, n := range names {
-			events[n] = eventFilters{}
+			configs[n] = yaml.Node{}
 		}
 	case on.Kind == yaml.MappingNode:
-		var configs map[string]yaml.Node
 		if err := on.Decode(&configs); err != nil {
 			return nil, fmt.Errorf("the `on` key: %w", err)
-		}
-		for name, config := range configs {
-			var f eventFilters
-			if slices.Contains(pullEvents, name) {
-				if err := config.Decode(&f); err != nil {
-					return nil, fmt.Errorf("the event %s: %w", name, err)
-				}
-			}
-			events[name] = f
 		}
 	default:
 		return nil, errors.New("it has no `on` key that names an event")
 	}
-	return events, nil
+	return configs, nil
 }
 
 // runsOn tells whether the branch filters let the event run on the branch. When the branch is unknown,

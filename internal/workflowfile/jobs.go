@@ -45,13 +45,44 @@ func Jobs(content string) (map[string]Job, error) {
 	}
 	jobs := make(map[string]Job, len(file.Jobs))
 	for id, j := range file.Jobs {
-		jobs[id] = Job{runsOn: j.RunsOn, container: j.Container, timeout: j.Timeout, env: j.Env}
+		jobs[id] = Job{runsOn: *resolve(&j.RunsOn), container: *resolve(&j.Container), timeout: *resolve(&j.Timeout), env: j.Env}
 	}
 	return jobs, nil
 }
 
 // Env is the value of a variable of the job's env, as written; empty when it is not set there.
 func (j Job) Env(name string) string { return j.env[name].Value }
+
+// The keys of a job that Written shows.
+const (
+	KeyRunsOn    = "runs-on"
+	KeyContainer = "container"
+	KeyTimeout   = "timeout-minutes"
+)
+
+// Written is the value of a key of the job as YAML on one line, for a value that its reader refuses; empty
+// when the job lacks the key.
+func (j Job) Written(key string) string {
+	n := map[string]yaml.Node{KeyRunsOn: j.runsOn, KeyContainer: j.container, KeyTimeout: j.timeout}[key]
+	if n.Kind == 0 {
+		return ""
+	}
+	out, err := yaml.Marshal(inFlow(&n))
+	if err != nil {
+		return n.Value // empty but for a scalar
+	}
+	return strings.Join(strings.Fields(string(out)), " ")
+}
+
+// inFlow is a copy of a node in flow style, without its comments and with its aliases resolved.
+func inFlow(n *yaml.Node) *yaml.Node {
+	n = resolve(n)
+	out := &yaml.Node{Kind: n.Kind, Tag: n.Tag, Value: n.Value, Style: n.Style | yaml.FlowStyle}
+	for _, c := range n.Content {
+		out.Content = append(out.Content, inFlow(c))
+	}
+	return out
+}
 
 // RunsOn are the labels of runs-on, as written: one label, or a list of them. The form that names a group
 // of runners has no labels to give, so it is an error rather than a guess.

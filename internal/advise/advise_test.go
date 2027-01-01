@@ -323,15 +323,18 @@ func TestWriteJSONMinRelease(t *testing.T) {
 // TestWriteJSON: both lists are present when empty (FR-4).
 func TestWriteJSON(t *testing.T) {
 	tests := []struct {
-		name, agent, platform, want string
+		name     string
+		fsys     fstest.MapFS
+		platform string
+		want     string
 	}{
-		{"none", "gpu", forge.KindGitea, `{
+		{"none", rendered(t, memory(), version.Version, separate), forge.KindGitea, `{
   "status": "none",
   "improvements": [],
   "unchecked": []
 }
 `},
-		{"incomplete", "", "", `{
+		{"incomplete", withRunners("", ""), "", `{
   "status": "incomplete",
   "improvements": [],
   "unchecked": [
@@ -342,6 +345,14 @@ func TestWriteJSON(t *testing.T) {
     {
       "id": "ci-workflows-unset",
       "reason": "which workflow files are used depends on the platform: give --platform"
+    },
+    {
+      "id": "generated-files-outdated",
+      "reason": "which workflow files are used depends on the platform: give --platform"
+    },
+    {
+      "id": "harness-event-missing",
+      "reason": "which workflow files are used depends on the platform: give --platform"
     }
   ]
 }
@@ -349,7 +360,7 @@ func TestWriteJSON(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r, err := Run(withRunners(tt.agent, ""), Input{Platform: tt.platform})
+			r, err := Run(tt.fsys, Input{Platform: tt.platform})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -390,10 +401,13 @@ func TestDocsURL(t *testing.T) {
 	for p, content := range ci {
 		unset[p], unknown[p] = &fstest.MapFile{Data: []byte(content)}, &fstest.MapFile{Data: []byte(content)}
 	}
+	stale := rendered(t, memory(), version.Version, separate)
+	replacing("harness.yaml", "runs-on: light", "runs-on: big")(t, stale)
+	removing("agents.yaml")(t, stale)
 	for _, tt := range []struct {
 		id   ID
 		fsys fstest.MapFS
-	}{{RunnersShared, unset}, {CIWorkflowsUnset, unset}, {CIWorkflowsUnknown, unknown}} {
+	}{{RunnersShared, unset}, {CIWorkflowsUnset, unset}, {CIWorkflowsUnknown, unknown}, {GeneratedFilesOutdated, stale}, {HarnessEventMissing, stale}} {
 		t.Run(string(tt.id), func(t *testing.T) {
 			url := improvementOf(t, tt.fsys, in, tt.id).DocsURL
 			rest, ok := strings.CutPrefix(url, version.RepoURL+"/src/tag/"+version.Version+"/")

@@ -11,8 +11,6 @@ import (
 	"testing/fstest"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/onboard"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflowfile"
@@ -391,37 +389,27 @@ type hostedLike struct{ forge.Platform }
 func (hostedLike) Kind() string  { return forge.KindGitHub }
 func (hostedLike) CIDir() string { return ".github" }
 
-// TestRenderedSetups: on the files onboarding writes, the installed release is the one rendered, no
-// generated file counts as CI, and a listed CI workflow is known (TD-12).
+// TestRenderedSetups: on the files onboarding writes from the same project.yaml, no check finds anything
+// but runners that are shared, the installed release is the one rendered, no generated file counts as CI,
+// and a listed CI workflow is known (AC-3, AC-17, TD-12).
 func TestRenderedSetups(t *testing.T) {
-	cat, err := workflow.NewCatalog(workflow.Workflow{Name: "feature", Version: 1, Board: "Feature", ClosedState: "done",
-		States: []workflow.State{{ID: "todo", Label: "status/todo", Column: "Todo"}, {ID: "done", Label: "status/done", Column: "Done"}}})
-	if err != nil {
-		t.Fatal(err)
+	const (
+		containers = "runners: {agent: {runs_on: [self-hosted, big], container: 'golang:1.27', options: --init}, sync: {runs_on: [self-hosted, light], container: 'alpine:3'}}\n"
+		hosted     = "runners: {agent: {runs_on: ubuntu-latest, container: 'golang:1.27'}, sync: {runs_on: light}}\n"
+		timeout    = "runners: {agent: {runs_on: agent, timeout: 2h}, sync: {runs_on: light}}\n"
+	)
+	type setting struct{ release, lines string }
+	var tests []setting
+	for _, release := range []string{"v0.15.2", "v0.21.0", version.Version} {
+		tests = append(tests, setting{release, separate}, setting{release, hosted})
 	}
-	const separate = "runners: {agent: {runs_on: agent}, sync: {runs_on: light}}\n"
-	for _, p := range []forge.Platform{forge.NewMemory(workflow.ExclusiveScopes), hostedLike{}} {
-		for _, tt := range []struct{ release, setting string }{{"v0.15.2", ""}, {"v0.21.0", ""}, {version.Version, ""}, {version.Version, "ci_workflows: [ci]\n"}} {
-			t.Run(p.Kind()+" "+tt.release+" "+tt.setting, func(t *testing.T) {
-				proj, err := project.Decode([]byte(workflows + separate + tt.setting))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if proj, err = proj.Resolve(cat); err != nil {
-					t.Fatal(err)
-				}
-				files, err := onboard.Render(p, cat, proj, onboard.Options{Bot: "ai-bot", Workflows: []string{"feature"}, Version: tt.release, SumsSHA256: strings.Repeat("0123456789abcdef", 4)}, "main")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if tt.setting != "" {
-					// An upgrade keeps the repository's own file, where rendering writes a first one.
-					files[ProjectFile] = workflows + separate + tt.setting
-					files[p.CIDir()+"/workflows/ci.yaml"] = "name: ci\n" + onPull
-				}
-				fsys := fstest.MapFS{}
-				for name, content := range files {
-					fsys[name] = &fstest.MapFile{Data: []byte(content)}
+	tests = append(tests, setting{"v0.21.0", containers}, setting{version.Version, containers}, setting{version.Version, timeout}, setting{version.Version, separate + "ci_workflows: [ci]\n"})
+	for _, p := range []forge.Platform{memory(), hostedLike{}} {
+		for _, tt := range tests {
+			t.Run(p.Kind()+" "+tt.release+" "+tt.lines, func(t *testing.T) {
+				fsys := rendered(t, p, tt.release, tt.lines)
+				if strings.Contains(tt.lines, "ci_workflows") {
+					fsys[p.CIDir()+"/workflows/ci.yaml"] = &fstest.MapFile{Data: []byte("name: ci\n" + onPull)}
 				}
 				in := Input{Platform: p.Kind(), DefaultBranch: "main"}
 				if r, err := Run(fsys, in); err != nil || r.Status != StatusNone || r.Note != "" {
