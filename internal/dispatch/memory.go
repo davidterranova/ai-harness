@@ -52,10 +52,10 @@ func (g *resumeGate) figures() memwatch.Figures {
 
 // causeOf is the cause of the gate's run that failed with err: usage.CauseMemory when sustained pressure was
 // in progress as the processes of its last call or check ended, and that call or check made the run fail
-// (#816, TD-4); else causeOf's.
+// (#816, TD-4); else causeOf's. A stall keeps its own cause (TD-5 of #808).
 func (g *resumeGate) causeOf(err error) usage.Cause {
 	cause := causeOf(err)
-	if g == nil || cause == usage.CauseCannotStart || !g.memory.Short() || !g.failedByWork(err) {
+	if g == nil || cause == usage.CauseCannotStart || cause == usage.CauseStalled || !g.memory.Short() || !g.failedByWork(err) {
 		return cause
 	}
 	return usage.CauseMemory

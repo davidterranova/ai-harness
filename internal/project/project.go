@@ -53,6 +53,9 @@ type Config struct {
 	// MaxReviewRounds replaces the engine's ceiling on the review rounds one command may grant when
 	// set. It is the ceiling of a grant, not the cap.
 	MaxReviewRounds *int
+	// CommandTimeout is limits.command_timeout: how long an agent's Bash command may run; 0 means not set
+	// (CommandLimit gives the limit in force).
+	CommandTimeout time.Duration
 	// Claude holds how this repository's agents reach Claude.
 	Claude ClaudeSettings
 	// DelegationOff turns off subagent delegation for all of the repository's agents
@@ -360,6 +363,15 @@ func (c Config) AgentJobTimeout() time.Duration {
 		return t
 	}
 	return DefaultAgentJobTimeout
+}
+
+// CommandLimit is how long an agent's Bash command may run: limits.command_timeout, else
+// agent.DefaultCommandTimeout.
+func (c Config) CommandLimit() time.Duration {
+	if c.CommandTimeout != 0 {
+		return c.CommandTimeout
+	}
+	return agent.DefaultCommandTimeout
 }
 
 // AgentRunner is the runner of the agent job, with the defaults applied.
@@ -757,6 +769,8 @@ type fileModel struct {
 		// with a yaml error that names neither key.
 		ReviewRounds    yaml.Node `yaml:"review_rounds"`
 		MaxReviewRounds yaml.Node `yaml:"max_review_rounds"`
+		// Read as a node, so that a value that is not a duration is refused with its key.
+		CommandTimeout yaml.Node `yaml:"command_timeout"`
 	} `yaml:"limits"`
 	// The keys of claude are read as nodes, so that a value of the wrong type is refused with its key,
 	// and cli is declared only to be refused with the reason.
@@ -985,6 +999,20 @@ func checkRounds(key string, n yaml.Node) (*int, error) {
 		return nil, bad
 	}
 	return &v, nil
+}
+
+// readCommandTimeout reads limits.command_timeout: a positive duration; missing, null or empty is 0.
+func readCommandTimeout(n yaml.Node) (time.Duration, error) {
+	if !hasText(n) {
+		return 0, nil
+	}
+	const key = "limits.command_timeout"
+	if v, _, err := word(key, n); err == nil {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d, nil
+		}
+	}
+	return 0, fmt.Errorf("%s: must be a duration of more than 0, such as 15m, not %s", key, describe(n))
 }
 
 type agentSettingsFile struct {
@@ -1219,6 +1247,9 @@ func Decode(raw []byte) (Config, error) {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	if cfg.MaxReviewRounds, err = checkRounds("max_review_rounds", m.Limits.MaxReviewRounds); err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
+	}
+	if cfg.CommandTimeout, err = readCommandTimeout(m.Limits.CommandTimeout); err != nil {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	var errs []error

@@ -11,10 +11,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/preflight"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 )
 
@@ -29,7 +31,7 @@ func itSandbox(t *testing.T, extra ...string) *jobSandbox {
 	if out, err := exec.Command("go", "build", "-o", exe, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build harness: %v\n%s", err, out)
 	}
-	sb, stop := startSandbox(context.Background(), extra, sandbox.HostSystem(), 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sb, stop := startSandbox(context.Background(), project.Config{Sandbox: project.SandboxSettings{AllowDomains: extra}}, sandbox.HostSystem(), 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(stop)
 	if sb.Err != nil {
 		t.Fatal(sb.Err)
@@ -415,4 +417,72 @@ func TestSandboxIntegrationAllowlist(t *testing.T) {
 			}
 		})
 	}
+}
+
+// #812 AC-1, AC-2, AC-3, FR-1, EC-6: in the real sandbox, a command that starts a detached child and never
+// returns is stopped at the limit with its output and the reason, no process of its sandbox is left, and
+// the next command runs.
+func TestSandboxIntegrationCommandLimit(t *testing.T) {
+	sb := itSandbox(t)
+	sb.CommandTimeout = 5 * time.Second
+	dir := itCheckout(t)
+	run, _ := itCall(t, sb, agent.Request{Agent: agent.Agent{Name: "implementer"}, Dir: dir})
+	// The odd durations name the two processes in /proc.
+	const child, parent = "98761", "98762"
+	out, err := run("setsid sh -c 'touch child-up; exec sleep " + child + "' > /dev/null 2>&1 & " +
+		"while [ ! -e child-up ]; do sleep 0.1; done; echo the child is up; sleep " + parent)
+	if err == nil || !strings.Contains(err.Error(), "exit status 124") {
+		t.Errorf("err = %v, want the status 124", err)
+	}
+	if !strings.HasPrefix(out, "the child is up\n") || !strings.Contains(out, "it ran for 5s") {
+		t.Errorf("output = %q, want the command's line, then the reason", out)
+	}
+	// The kernel ends the namespace right after bwrap: give it a moment.
+	var left []string
+	for range 50 {
+		if left = sleepers(t, child, parent); len(left) == 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if len(left) != 0 {
+		t.Errorf("processes of the sandbox are left: %q", left)
+	}
+	if out, err := run("echo next"); err != nil || out != "next\n" {
+		t.Errorf("the next command = %q, %v", out, err)
+	}
+}
+
+// #815 AC-1, AC-2, FR-2: in the real sandbox, with simulated memory figures, the command that exhausts the
+// memory is stopped with its detached child, and the next one runs.
+func TestSandboxIntegrationMemoryStop(t *testing.T) {
+	sb := itSandbox(t)
+	const child, parent = "98763", "98764"
+	// Looked at within the call, whose end would reap them anyway. The kernel ends the namespace right after
+	// bwrap: give it a moment.
+	gone := filepath.Join(t.TempDir(), "gone")
+	memoryStopCall(t, sb, sb.Exe, "setsid sleep "+child+" > /dev/null 2>&1 & echo started; exec sleep "+parent,
+		"i=0; while [ $i -lt 50 ]; do i=$((i+1)); cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' ' ' | grep -q 'sleep 9876[34]' || { : > '"+gone+"'; break; }; sleep 0.1; done")
+	if _, err := os.Stat(gone); err != nil {
+		t.Error("processes of the sandbox were left after the stop")
+	}
+}
+
+// sleepers are the command lines of the live `sleep <duration>` processes of the host.
+func sleepers(t *testing.T, durations ...string) []string {
+	t.Helper()
+	files, err := filepath.Glob("/proc/[0-9]*/cmdline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, f := range files {
+		b, _ := os.ReadFile(f) // it may have exited since
+		for _, d := range durations {
+			if string(b) == "sleep\x00"+d+"\x00" {
+				out = append(out, f+": sleep "+d)
+			}
+		}
+	}
+	return out
 }

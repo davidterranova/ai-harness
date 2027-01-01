@@ -155,7 +155,7 @@ func causeKeys() []string { return slices.Concat(firstCauseKeys(), missingCauseK
 // firstCauseKeys are the keys of FailedByCause before missingCauseKeys: the causes but
 // lateCauseKeys, then NotRecorded.
 func firstCauseKeys() []string {
-	out := make([]string, 0, len(usage.Causes)+3)
+	out := make([]string, 0, len(usage.Causes)+1)
 	for _, c := range usage.Causes {
 		if !slices.Contains(lateCauseKeys, string(c)) {
 			out = append(out, string(c))
@@ -168,8 +168,9 @@ func firstCauseKeys() []string {
 // order, so that the columns before them keep their positions.
 var missingCauseKeys = []string{OlderEngine, NeverReported}
 
-// lateCauseKeys are the causes added after the CSV had its other columns, which they follow (#816).
-var lateCauseKeys = []string{string(usage.CauseMemory)}
+// lateCauseKeys are the causes added after the CSV had its other columns, which they follow in the order
+// they were added (#816, #813), so that no earlier column moves.
+var lateCauseKeys = []string{string(usage.CauseMemory), string(usage.CauseStalled)}
 
 // causeKey is the key a failed run counts under in FailedByCause.
 func causeKey(run Run) string {

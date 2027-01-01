@@ -135,8 +135,8 @@ func TestReviewerRunsBreakdown(t *testing.T) {
 }
 
 // outcomeCSVHeader and outcomeJSONKeys are the columns of the outcome rows before the reviewer
-// breakdown, which adds none (NFR-2), then failed_memory (#816).
-const outcomeCSVHeader = "table,key,question_rounds,questions,ok_rounds,budget_raises,budget_added_usd,budget_refused,review_rounds,approvals,review_stops,grants,granted_rounds,fix_rounds,reviewed_tickets,blocking_findings,findings_by_class,failed_runs,failed_turn_limit,failed_timeout,failed_job_deadline,failed_checks,failed_report,failed_cannot_start,failed_other,failed_not_recorded,commands,commands_by_verb,refused_commands,refused_by_verb,command_tickets,failed_older_engine,failed_never_reported,budget_raises_without_amount,failed_memory"
+// breakdown, which adds none (NFR-2), then failed_memory (#816) and failed_stalled (#813).
+const outcomeCSVHeader = "table,key,question_rounds,questions,ok_rounds,budget_raises,budget_added_usd,budget_refused,review_rounds,approvals,review_stops,grants,granted_rounds,fix_rounds,reviewed_tickets,blocking_findings,findings_by_class,failed_runs,failed_turn_limit,failed_timeout,failed_job_deadline,failed_checks,failed_report,failed_cannot_start,failed_other,failed_not_recorded,commands,commands_by_verb,refused_commands,refused_by_verb,command_tickets,failed_older_engine,failed_never_reported,budget_raises_without_amount,failed_memory,failed_stalled"
 
 var outcomeJSONKeys = []string{"approvals", "blocking_findings", "budget_added_usd", "budget_raises", "budget_raises_without_amount", "budget_refused", "command_tickets", "commands",
 	"commands_by_verb", "failed_by_cause", "failed_runs", "findings_by_class", "fix_rounds", "granted_rounds", "grants", "key", "ok_rounds",

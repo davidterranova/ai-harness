@@ -400,13 +400,15 @@ const (
 	// CauseOther: any other failure.
 	CauseOther Cause = "other"
 	// CauseMemory: the call or the check that made the run fail ended while the job had been short of
-	// memory for a while, whatever stopped it.
+	// memory for a while, whatever stopped it but a stall.
 	CauseMemory Cause = "memory"
+	// CauseStalled: the agent's call was stopped, as its CLI had sent nothing for the silence limit.
+	CauseStalled Cause = "stalled"
 )
 
 // Causes are the causes a failed run can have, in the order readers show them. A run refused at the
 // ticket's budget is not a failed run (Run.Refused), so it has no cause.
-var Causes = []Cause{CauseTurnLimit, CauseTimeout, CauseJobDeadline, CauseChecks, CauseReport, CauseCannotStart, CauseOther, CauseMemory}
+var Causes = []Cause{CauseTurnLimit, CauseTimeout, CauseJobDeadline, CauseChecks, CauseReport, CauseCannotStart, CauseOther, CauseMemory, CauseStalled}
 
 // KnownCause tells whether c is one of Causes.
 func KnownCause(c Cause) bool {

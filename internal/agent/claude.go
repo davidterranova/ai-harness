@@ -45,7 +45,8 @@ type ClaudeCLI struct {
 	// before it gives up on it: a child process that outlives the killed CLI may hold the pipes
 	// open. DefaultWaitDelay when zero.
 	WaitDelay time.Duration
-	// Now gives the end of a run, from which a usage limit's reset time is read; time.Now when nil.
+	// Now gives the end of a run, from which a usage limit's reset time is read, and the time the silence of
+	// a call is counted in (#813); time.Now when nil.
 	Now func() time.Time
 	// HookExe is the absolute path of the harness executable a call's Stop hook runs (`check-hook`);
 	// a request with a StopHook fails to start without it.
@@ -53,6 +54,9 @@ type ClaudeCLI struct {
 	// HookSandbox is the job's sandbox, written into each Stop hook's configuration; without it, the
 	// hook runs no check (#448).
 	HookSandbox *HookSandbox
+	// Memory has a call in the sandbox stop the command that exhausts the job's memory (#815); nil when
+	// the job's memory limit is not known.
+	Memory *MemoryWatch
 	// Proxy, when set, is the credential proxy of the job (TD-3): the child gets its URL as
 	// ANTHROPIC_BASE_URL and its nonce in place of the credential, never the credential itself.
 	Proxy *ProxyCredential
@@ -122,15 +126,37 @@ var engineDenied = append([]string{
 // configuration. engineDenied refuses them to the file tools; TextDirPrefix must not match it.
 const engineFilePrefix = "ai-harness-"
 
+// What engineFilePrefix names in the temporary directory. Each has a prefix of its own, since the write
+// rules of tempDenied leave a part of the call's directory to the agent.
+const (
+	// inputFilePrefix names the prompt and the subagent definitions of a call.
+	inputFilePrefix = engineFilePrefix + "input-"
+	// callDirPrefix names the directory of a call (hookFiles).
+	callDirPrefix = engineFilePrefix + "hook-"
+	// RunDirPrefix names the engine's run directory of a job, which holds the sandbox policy.
+	RunDirPrefix = engineFilePrefix + "run-"
+)
+
 // tempDenied refuses the file tools the engine's files of a call in the temporary directory tmp, an
-// absolute path: each file and each directory, with what it holds.
+// absolute path: each file and each directory, with what it holds. Write and Edit run outside the sandbox
+// that keeps Bash out of these files, by which the engine limits and stops the agent's commands (#831), so
+// they are refused too, but for the call's own temporary directory, which the agent may use: no write rule
+// matches the call's directory itself, since a rule that matches a directory holds for all it contains.
 func tempDenied(tmp string) []string {
 	var rules []string
-	for _, tool := range []string{"Read", "Grep", "Glob"} {
-		for _, pattern := range []string{engineFilePrefix + "*/**", engineFilePrefix + "*"} {
-			rules = append(rules, fmt.Sprintf("%s(/%s)", tool, path.Join(tmp, pattern)))
+	add := func(tools, patterns []string) {
+		for _, tool := range tools {
+			for _, pattern := range patterns {
+				rules = append(rules, fmt.Sprintf("%s(/%s)", tool, path.Join(tmp, pattern)))
+			}
 		}
 	}
+	add([]string{"Read", "Grep", "Glob"}, []string{engineFilePrefix + "*/**", engineFilePrefix + "*"})
+	written := []string{inputFilePrefix + "*", RunDirPrefix + "*/**"}
+	for _, name := range callFiles {
+		written = append(written, callDirPrefix+"*/"+name)
+	}
+	add([]string{"Write", "Edit"}, written)
 	return rules
 }
 
@@ -482,9 +508,30 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 	}
 	defer hook.remove()
 	in.Settings = hook.settingsPath()
-	res, err := c.run(ctx, bin, req, in, hook.tmpDir())
-	res.StopHook = hook.outcome()
+	watch := newCallWatch(hook, c.Memory, req.Log, c.silenceLimit(), c.now)
+	// A context keeps its first cause, so the limit that is due first gives the error (TD-5 of #808).
+	ctx, stall := context.WithCancelCause(ctx)
+	defer stall(nil)
+	stop := watch.start(func(length time.Duration) { stall(silent{length}) })
+	res, err := c.run(ctx, bin, req, in, hook.tmpDir(), watch)
+	stop()
+	res.StopHook, res.LastTool = hook.outcome(), watch.lastTool()
 	return res, err
+}
+
+// silenceLimit is the silence limit of the runner's calls.
+func (c *ClaudeCLI) silenceLimit() time.Duration {
+	if c.HookSandbox == nil { // no shell prefix, so no command limit
+		return silenceLimit(0)
+	}
+	return silenceLimit(c.HookSandbox.CommandTimeout)
+}
+
+func (c *ClaudeCLI) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
 }
 
 // GeneralBash is the allow rule that gives an agent every Bash command (#445).
@@ -501,8 +548,9 @@ func (c *ClaudeCLI) checkGeneralBash(req Request) error {
 	return nil
 }
 
-// run runs the CLI once with the input files in, within ctx, the call's own context.
-func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFiles, tmp string) (Result, error) {
+// run runs the CLI once with the input files in, within ctx, the call's own context, whose cause
+// is a silent when the silence limit ended it. watch is told what the stream says.
+func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFiles, tmp string, watch *callWatch) (Result, error) {
 	args := Args(req, in)
 	if err := checkArgs(args); err != nil {
 		return Result{}, err
@@ -534,15 +582,21 @@ func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFi
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if c.Transcript != nil {
-		tw := &transcriptWriter{out: c.Transcript, agent: req.Agent.Name}
-		cmd.Stdout = io.MultiWriter(&stdout, tw)
-		defer tw.flush()
+	tw := &transcriptWriter{out: c.Transcript, agent: req.Agent.Name, watch: watch}
+	if tw.out == nil {
+		tw.out = io.Discard
 	}
+	cmd.Stdout = io.MultiWriter(&stdout, tw)
 	err := runAndReap(ctx, cmd)
+	tw.flush()
 	if errors.Is(err, syscall.E2BIG) {
 		// The arguments and the environment together are too large, though no argument is alone.
 		return Result{}, &StartError{Reason: "the command line and the environment of claude are too large", Err: err}
+	}
+	// Before the output is read: a resumed call that stalled is no failed resume.
+	var quiet silent
+	if errors.As(context.Cause(ctx), &quiet) {
+		return Result{}, watch.stalled(req.Agent.Name, quiet.length)
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return Result{}, &TimeoutError{Agent: req.Agent.Name, Timeout: req.Agent.Timeout}
@@ -605,11 +659,7 @@ func runAndReap(ctx context.Context, cmd *exec.Cmd) error {
 func (c *ClaudeCLI) runError(req Request, res Result, stderr string) error {
 	name := req.Agent.Name
 	if c.Auth == AuthOAuthToken {
-		now := c.Now
-		if now == nil {
-			now = time.Now
-		}
-		if lim, ok := usageLimit(name, res, now()); ok {
+		if lim, ok := usageLimit(name, res, c.now()); ok {
 			return lim
 		}
 	}
@@ -694,7 +744,7 @@ func InputDir(tmp, dir string) (string, error) {
 
 // writeTemp writes content to a new file in dir and returns its path; on failure, no file is left.
 func writeTemp(dir, content string) (string, error) {
-	f, err := os.CreateTemp(dir, engineFilePrefix+"*")
+	f, err := os.CreateTemp(dir, inputFilePrefix+"*")
 	if err != nil {
 		return "", err
 	}

@@ -164,6 +164,9 @@ func TestTheMemoryOfAFailedRun(t *testing.T) {
 		{"a failed and a late sample (AC-14)", nil, timeout, []memPlay{gap}, nil, usage.CauseMemory, 75, 1690, jobShort},
 		{"a low sample after the kill (AC-22)", nil, timeout, []memPlay{then(stalledFor(120), memAt(130, 100, 120*533_000+1))}, nil, usage.CauseMemory, 120, 1690, jobShort},
 		{"the machine's memory (AC-23)", nil, timeout, []memPlay{each(stalledFor(120), func(s *memwatch.Sample) { s.Scope = memwatch.ScopeMachine })}, nil, usage.CauseMemory, 120, 1690, machineShort},
+		{"a stall keeps its cause (TD-5 of #808)", nil, func(*reserveEnv) []runStep {
+			return []runStep{{err: &agent.StalledError{Agent: "implementer", Silence: 12 * time.Minute}}}
+		}, []memPlay{stalledFor(120)}, nil, usage.CauseStalled, 120, 1690, ""},
 		{"the job deadline (AC-5)", nil, func(e *reserveEnv) []runStep {
 			e.left(30 * time.Minute)()
 			return []runStep{timedOut(e.left(5 * time.Minute))}

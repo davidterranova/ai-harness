@@ -26,6 +26,11 @@ type Workspace interface {
 	MergeBase(ctx context.Context, branch, base string) (gitops.MergeResult, error)
 	MergeBaseAs(ctx context.Context, branch, base, message string) (gitops.MergeResult, error)
 	MergeRemote(ctx context.Context, branch string) (gitops.MergeResult, error)
+	// ContinueMerge continues the merge of the base in progress from a kept partial merge; why says why it
+	// cannot be used.
+	ContinueMerge(ctx context.Context, base string, kept gitops.KeptMerge, fresh gitops.MergeResult) (m gitops.MergeResult, why string, err error)
+	// WorkTree is a hash of what Commit would record, CI files left out.
+	WorkTree(ctx context.Context) (string, error)
 	WithMarkers(paths []string) []string
 	Changed(ctx context.Context) ([]string, error)
 	// Edited lists the paths edited after a merge in progress: unstaged and untracked ones.
@@ -1297,6 +1302,9 @@ func addResult(dst *agent.Result, res agent.Result) {
 	dst.CacheReadTokens += res.CacheReadTokens
 	dst.CacheWriteTokens += res.CacheWriteTokens
 	dst.Delegation = res.Delegation
+	if res.LastTool != nil { // the newest
+		dst.LastTool = res.LastTool
+	}
 	dst.Problems = mergeProblems(dst.Problems, res.Problems)
 	for _, m := range res.Models {
 		if !slices.Contains(dst.Models, m) {
@@ -1338,9 +1346,7 @@ func (s *Service) RunChecks(ctx context.Context) (failed, output string, err err
 // past a failing check. A check the job deadline cut, and one that never ran, is not completed. The
 // memory counts for the run of gate g (runCheck).
 func (s *Service) checkStep(ctx context.Context, g *resumeGate, all bool) (results []nextactions.CheckResult, failed, output string, err error) {
-	for _, c := range s.States.Project.Checks {
-		results = append(results, nextactions.CheckResult{Command: c, Result: nextactions.CheckNotCompleted})
-	}
+	results = s.checksNotCompleted()
 	for i, r := range results {
 		out, err := s.runCheck(ctx, g, r.Command)
 		var jd *jobDeadlineError
@@ -1360,6 +1366,15 @@ func (s *Service) checkStep(ctx context.Context, g *resumeGate, all bool) (resul
 		}
 	}
 	return results, failed, output, nil
+}
+
+// checksNotCompleted are the project's checks, in its order, each as not completed.
+func (s *Service) checksNotCompleted() []nextactions.CheckResult {
+	results := make([]nextactions.CheckResult, 0, len(s.States.Project.Checks))
+	for _, c := range s.States.Project.Checks {
+		results = append(results, nextactions.CheckResult{Command: c, Result: nextactions.CheckNotCompleted})
+	}
+	return results
 }
 
 // ask posts the agent's question and waits for a human answer (the next round). The question comes

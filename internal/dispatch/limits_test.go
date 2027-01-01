@@ -122,6 +122,35 @@ func TestTheLimitsSection(t *testing.T) {
 	}
 }
 
+// #815 AC-7, AC-8, EC-1, FR-5: the job's memory limit comes after the time, and is left out when the job has
+// none or it is not known.
+func TestTheLimitsSectionGivesTheJobsMemory(t *testing.T) {
+	const memory = "- Memory: 1850 MiB, the job's limit, which the whole job shares: your commands, your own process and the engine.\n"
+	implementer := agent.Agent{Name: "implementer", MaxTurns: 80, Timeout: 40 * time.Minute}
+	for name, tc := range map[string]struct {
+		limit int64
+		agent agent.Agent
+		want  string
+	}{
+		"a limit":             {1850 << 20, implementer, limitsHeading + "- Turns: 80.\n- Time: 40 min, the call's timeout.\n" + memory},
+		"a limit, a hook":     {1850 << 20, agent.Agent{Name: "reproducer", MaxTurns: 60, CanReproduce: true}, limitsHeading + "- Turns: 60.\n" + memory + stopLine(&agent.StopHook{Mode: agent.HookTest}) + "\n"},
+		"nothing else known":  {1850 << 20, agent.Agent{Name: "implementer"}, limitsHeading + memory},
+		"no limit, or unread": {0, implementer, limitsHeading + "- Turns: 80.\n- Time: 40 min, the call's timeout.\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runner := &stepRunner{steps: []runStep{finished("Done.", sess1, 3, 1)}}
+			_, svc := setup(t, runner)
+			svc.MemoryLimit = tc.limit
+			if _, err := svc.runAgent(context.Background(), 4, tc.agent, fixedTask(followUpPart, "the task"), nil, ""); err != nil {
+				t.Fatal(err)
+			}
+			if got := limitsOf(runner.reqs[0].Task); got != tc.want {
+				t.Errorf("section = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // AC-9, AC-10, EC-4, EC-5: fit never cuts the section, and its bytes count toward the limit.
 func TestTheLimitsSectionIsNeverCut(t *testing.T) {
 	a := agent.Agent{Name: "implementer", MaxTurns: 80, Timeout: 40 * time.Minute}

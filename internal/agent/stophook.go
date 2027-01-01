@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -37,6 +38,13 @@ type HookSandbox struct {
 	// HostTmp is the engine's temporary directory at the job's start, hidden in the sandbox: a process
 	// the CLI starts has TMPDIR set to the call's own directory, so it cannot find the host's itself.
 	HostTmp string `json:"host_tmp"`
+	// CommandTimeout is how long a command of the agent may run before the shell prefix stops it (#812):
+	// the limit of the project.yaml loaded at the job's start, never of the checkout's. The prefix runs no
+	// command without a positive one. It does not apply to the hooks.
+	CommandTimeout time.Duration `json:"command_timeout"`
+	// WatchMemory says that the job's memory is watched (ClaudeCLI.Memory): the shell prefix then
+	// registers each command, and stops it when the runner asks (#815).
+	WatchMemory bool `json:"watch_memory,omitempty"`
 	// HookCommand and HookConfig are set in a call's sandbox configuration only, when the call has a
 	// Stop hook: the exact command the engine wrote for the hook in the call's settings, and its
 	// configuration file. The shell prefix runs that command, and only that one, as `harness check-hook`
@@ -152,6 +160,19 @@ func WriteHookState(path string, st HookOutcome) error {
 	return nil
 }
 
+// The names of the settings, of the Stop hook's configuration and of its state in the call's directory.
+const (
+	hookSettingsFile = "settings.json"
+	hookConfigFile   = "hook.json"
+	hookStateFile    = "state.json"
+)
+
+// callFiles are the engine's files in the call's directory, as patterns: all it holds but the CLI's
+// temporary directory. No Write or Edit of the agent may change them (tempDenied), so a new file of the
+// engine there needs its name here.
+var callFiles = []string{hookSettingsFile, hookConfigFile, hookStateFile, hookLockFile, SandboxPrefixConfig, ShellPrefixScript,
+	runningPrefix + "*", stopRecordPrefix + "*"}
+
 // hookFiles are the per-call files of the engine, in a directory of their own outside the checkout: the
 // --settings file, and with a Stop hook its configuration and state, with the job's sandbox the
 // sandbox configuration of the shell prefix and the CLI's temporary directory.
@@ -182,11 +203,11 @@ func writeHookFiles(ctx context.Context, req Request, exe string, sb *HookSandbo
 	if err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp(tmp, engineFilePrefix+"hook-*") // mode 0700
+	dir, err := os.MkdirTemp(tmp, callDirPrefix+"*") // mode 0700
 	if err != nil {
 		return nil, fmt.Errorf("make the stop hook's directory of agent %s: %w", req.Agent.Name, err)
 	}
-	h := &hookFiles{dir: dir, settings: filepath.Join(dir, "settings.json"), state: filepath.Join(dir, "state.json"), hook: req.StopHook != nil}
+	h := &hookFiles{dir: dir, settings: filepath.Join(dir, hookSettingsFile), state: filepath.Join(dir, hookStateFile), hook: req.StopHook != nil}
 	if err := h.write(ctx, req, exe, sb); err != nil {
 		h.remove()
 		return nil, fmt.Errorf("write the stop hook of agent %s: %w", req.Agent.Name, err)
@@ -200,7 +221,7 @@ func (h *hookFiles) write(ctx context.Context, req Request, exe string, sb *Hook
 		return err
 	}
 	settings := map[string]any{}
-	hookConfig := filepath.Join(h.dir, "hook.json")
+	hookConfig := filepath.Join(h.dir, hookConfigFile)
 	if sb != nil {
 		withBase := *sb
 		withBase.Base = req.Base
@@ -220,7 +241,10 @@ func (h *hookFiles) write(ctx context.Context, req Request, exe string, sb *Hook
 			return err
 		}
 		h.prefix = prefix
-		settings["env"] = map[string]any{"CLAUDE_CODE_SHELL_PREFIX": prefix}
+		settings["env"] = map[string]any{
+			"CLAUDE_CODE_SHELL_PREFIX": prefix,
+			bashMaxTimeoutVar:          strconv.FormatInt(bashMaxTimeout(sb.CommandTimeout).Milliseconds(), 10),
+		}
 	}
 	if req.StopHook != nil {
 		hook, err := h.writeHook(ctx, req, exe, checkoutDir, hookConfig, sb)

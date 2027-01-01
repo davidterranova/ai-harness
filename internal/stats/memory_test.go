@@ -119,7 +119,7 @@ func TestTheCauseMemoryInEveryFormat(t *testing.T) {
 		t.Errorf("csv ticket %v", cells)
 	}
 	header, row := csvHeader(t, "outcome"), csvTables(t, write(t, r, "outcome", "csv"))["outcome_total"][0]
-	if header[len(header)-1] != "failed_memory" || row[len(row)-1] != "1" {
+	if header[len(header)-2] != "failed_memory" || row[len(row)-2] != "1" { // failed_stalled (#813) is the last
 		t.Errorf("csv total %v under %v", row, header)
 	}
 }

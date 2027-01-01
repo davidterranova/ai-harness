@@ -154,6 +154,9 @@ type Service struct {
 	Deadline   time.Time
 	JobTimeout time.Duration
 	Now        func() time.Time
+	// MemoryLimit is the job's memory limit in bytes, which the whole job shares (#815); 0 when it has
+	// none or it is not known.
+	MemoryLimit int64
 	// Wait waits for d or until ctx is done: between two reads of a pull request's unknown merge state
 	// (#571). A timer when nil.
 	Wait func(ctx context.Context, d time.Duration) error

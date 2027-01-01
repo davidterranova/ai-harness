@@ -300,12 +300,12 @@ func unknownDurations(runs []Run, read []usage.Run) {
 }
 
 // lacksTime tells whether a record may lack the time of a call of its run: there is no readable
-// record, or the run was stopped by a time limit, or ran short of memory, which most often ends at one,
-// or the record holds 0 seconds though an agent worked (a call that ends without a result reports no
-// figures). Every record of a run carries its cause.
+// record, or the run was stopped by a time limit or a stall, or ran short of memory, which most often ends
+// at one, or the record holds 0 seconds though an agent worked (a call that ends without a result reports
+// no figures). Every record of a run carries its cause.
 func lacksTime(u usage.Run) bool {
 	switch {
-	case u.Record == nil, u.Cause == usage.CauseTimeout, u.Cause == usage.CauseJobDeadline, u.Cause == usage.CauseMemory:
+	case u.Record == nil, u.Cause == usage.CauseTimeout, u.Cause == usage.CauseJobDeadline, u.Cause == usage.CauseStalled, u.Cause == usage.CauseMemory:
 		return true
 	}
 	return u.Record.DurationS == 0 && u.Cause != usage.CauseCannotStart

@@ -25,6 +25,7 @@ func causeOf(err error) usage.Cause {
 		jd     *jobDeadlineError
 		turns  *agent.TurnLimitError
 		tout   *agent.TimeoutError
+		quiet  *agent.StalledError
 		checks *checksError
 		report *reportError
 		unused *unusableError
@@ -36,6 +37,8 @@ func causeOf(err error) usage.Cause {
 		return usage.CauseTurnLimit
 	case errors.As(err, &tout):
 		return usage.CauseTimeout
+	case errors.As(err, &quiet):
+		return usage.CauseStalled
 	case agent.CannotStart(err):
 		return usage.CauseCannotStart
 	case errors.As(err, &checks):

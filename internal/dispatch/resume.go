@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -251,6 +252,11 @@ func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.Res
 	res.Delegation = req.Delegation
 	res.Text = neutralise(res.Text)
 	res.Text, res.Problems = ExtractProblems(res.Text)
+	res.LastTool = neutraliseTool(res.LastTool)
+	var quiet *agent.StalledError
+	if errors.As(err, &quiet) {
+		quiet.Last = neutraliseTool(quiet.Last) // whoever reads the error posts it
+	}
 	if err != nil {
 		if msg := neutralise(err.Error()); msg != err.Error() {
 			err = &neutralisedError{msg: msg, err: err}
@@ -268,6 +274,18 @@ func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.Res
 	}
 	r.collect(res, kind)
 	return ofWork(r.s.stoppedCall(err, limit))
+}
+
+// anyMarker finds the start of every marker of the engine, a run tag's included.
+var anyMarker = regexp.MustCompile(`(?i)(ai-harness:)(\S)`)
+
+// neutraliseTool is the tool call c with every marker of the engine in its summary broken (#813, NFR-1):
+// more than neutralise breaks, since no reader needs one there.
+func neutraliseTool(c *agent.ToolCall) *agent.ToolCall {
+	if c == nil {
+		return nil
+	}
+	return &agent.ToolCall{Summary: anyMarker.ReplaceAllString(c.Summary, "$1 $2"), Ended: c.Ended}
 }
 
 // collect adds a call's figures to the run's totals, and to its segments when it resumed. The run's

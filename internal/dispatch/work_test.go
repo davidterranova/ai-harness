@@ -59,6 +59,7 @@ type fakeWork struct {
 	// earlier are returned by EarlierCommits for the commit it is asked about, earlierErr with them.
 	earlier    map[string][]string
 	earlierErr error
+	trees      int // the calls of WorkTree
 }
 
 func (f *fakeWork) EarlierCommits(_ context.Context, _, _, commit string) ([]string, error) {
@@ -103,6 +104,17 @@ func (f *fakeWork) MergeBaseAs(_ context.Context, branch, base, message string) 
 		return m, nil
 	}
 	return f.merge, nil
+}
+
+// ContinueMerge finds no kept merge it can use; real repositories test the continuation.
+func (f *fakeWork) ContinueMerge(_ context.Context, _ string, _ gitops.KeptMerge, fresh gitops.MergeResult) (gitops.MergeResult, string, error) {
+	return fresh, "the fake holds none", nil
+}
+
+// WorkTree is another hash at each call: the agent changed something.
+func (f *fakeWork) WorkTree(context.Context) (string, error) {
+	f.trees++
+	return fmt.Sprintf("tree%d", f.trees), nil
 }
 
 func (f *fakeWork) Edited(context.Context) ([]string, error) { return f.edited, nil }

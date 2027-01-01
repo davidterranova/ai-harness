@@ -116,7 +116,7 @@ func TestTheExistingFieldsAndColumnsKeepTheirPlace(t *testing.T) {
 	durations := []string{"duration_s", "runs_without_duration"}
 	ticket := slices.Concat([]string{"budget_today"}, durations, []string{"opened_at", "closed_at", "time_to_close_s"})
 	causes := []string{"failed_turn_limit", "failed_timeout", "failed_job_deadline", "failed_checks", "failed_report", "failed_cannot_start", "failed_other",
-		"failed_not_recorded", "failed_older_engine", "failed_never_reported", "failed_memory"}
+		"failed_not_recorded", "failed_older_engine", "failed_never_reported", "failed_memory", "failed_stalled"}
 	// The fields of #816, which the totals by model do not have either.
 	memory := []string{"memory_peak_bytes", "memory_limit_bytes", "memory_scope", "memory_pressure_s"}
 	durations = append(durations, memory...)

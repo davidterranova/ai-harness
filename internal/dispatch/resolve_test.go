@@ -549,8 +549,8 @@ func TestResolveConflictsOutcomes(t *testing.T) {
 			arrange: func(e *resolveEnv) { // the deadline passes while the agent works: the checks are refused
 				e.hooked(func() { e.svc.Deadline = time.Now().Add(-time.Minute) }, agent.Result{Text: resolution, Turns: 3, CostUSD: 0.4})
 			},
-			agents: 1,
-			want:   []string{"The job ran out of time", "the `implementer` agent was stopped", "nothing was pushed", "Post `/ai resolve-conflicts` again", "outcome\":\"failed", "\"cause\":\"job_deadline\""}, notWant: []string{"/ai retry"}},
+			agents: 1, pushed: []string{"ai/5-x-kept-abc123"}, // #814
+			want: []string{"The job ran out of time", "the `implementer` agent was stopped", "`ai/5-x` is as it was: nothing was pushed to it", "kept on the branch `ai/5-x-kept-abc123`", "**untested**", "Post `/ai resolve-conflicts` again", "outcome\":\"failed", "\"cause\":\"job_deadline\""}, notWant: []string{"/ai retry"}},
 		{name: "an engine error after the agent's run", work: &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}, commitErr: errors.New("git commit: index.lock exists")},
 			replies: []string{resolution}, agents: 1,
 			want: []string{"`/ai resolve-conflicts` failed:** git commit: index.lock exists", "`ai/5-x` is as it was", "Post `/ai resolve-conflicts` again", "\"cause\":\"other\""}, notWant: []string{"/ai retry"}},
