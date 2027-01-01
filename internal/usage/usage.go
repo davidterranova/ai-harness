@@ -389,11 +389,13 @@ const (
 	CauseCannotStart Cause = "cannot_start"
 	// CauseOther: any other failure.
 	CauseOther Cause = "other"
+	// CauseStalled: the agent's call was stopped, as its CLI had sent nothing for the silence limit.
+	CauseStalled Cause = "stalled"
 )
 
 // Causes are the causes a failed run can have, in the order readers show them. A run refused at the
 // ticket's budget is not a failed run (Run.Refused), so it has no cause.
-var Causes = []Cause{CauseTurnLimit, CauseTimeout, CauseJobDeadline, CauseChecks, CauseReport, CauseCannotStart, CauseOther}
+var Causes = []Cause{CauseTurnLimit, CauseTimeout, CauseJobDeadline, CauseChecks, CauseReport, CauseCannotStart, CauseOther, CauseStalled}
 
 // KnownCause tells whether c is one of Causes.
 func KnownCause(c Cause) bool {

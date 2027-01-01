@@ -25,6 +25,7 @@ func TestCauseOf(t *testing.T) {
 		"the turn limit not resumed": {notResumed(turns, "no session"), usage.CauseTurnLimit},
 		"the turn limit again":       {&turnLimitAgainError{agent: "implementer", err: turns}, usage.CauseTurnLimit},
 		"the agent's timeout":        {&agent.TimeoutError{Agent: "implementer", Timeout: time.Minute}, usage.CauseTimeout},
+		"a stall":                    {&agent.StalledError{Agent: "implementer"}, usage.CauseStalled},
 		"an agent that cannot start": {&agent.StartError{Reason: "too large"}, usage.CauseCannotStart},
 		"an E2BIG":                   {fmt.Errorf("exec: %w", syscall.E2BIG), usage.CauseCannotStart},
 		"a check that still fails":   {&checksError{"the check `make test` still fails"}, usage.CauseChecks},
@@ -94,6 +95,7 @@ func TestAFailedAskRecordsItsCause(t *testing.T) {
 		want usage.Cause
 	}{
 		"the agent's timeout": {&agent.TimeoutError{Agent: "assistant", Timeout: time.Minute}, usage.CauseTimeout},
+		"a stall":             {&agent.StalledError{Agent: "assistant"}, usage.CauseStalled},
 		"the turn limit":      {&agent.TurnLimitError{Agent: "assistant"}, usage.CauseTurnLimit},
 		"cannot start":        {&agent.StartError{Reason: "too large"}, usage.CauseCannotStart},
 		"the job deadline":    {&jobDeadlineError{}, usage.CauseJobDeadline},

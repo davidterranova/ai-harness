@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 )
 
 // transcriptWriter turns the CLI's stream-json events into readable lines, one or more per step, as the
@@ -20,8 +21,9 @@ type transcriptWriter struct {
 	// subModels holds, per subagent (its parent tool call), the model of its last event that named one,
 	// for the lines of its tool results.
 	subModels map[string]string
-	// ran, when set, gets the command of each Bash call, a subagent's included.
-	ran func(command string)
+	// watch, when set, is told of each event, each tool call and the command of each Bash call, a
+	// subagent's included.
+	watch *callWatch
 }
 
 func (w *transcriptWriter) Write(p []byte) (int, error) {
@@ -76,6 +78,7 @@ func (w *transcriptWriter) line(raw []byte) {
 	if json.Unmarshal(raw, &ev) != nil {
 		return
 	}
+	w.watch.event()
 	var blocks []contentBlock
 	_ = json.Unmarshal(ev.Message.Content, &blocks)
 	who := w.agent
@@ -99,13 +102,14 @@ func (w *transcriptWriter) line(raw []byte) {
 			case "tool_use":
 				call := b.Name + " " + toolSummary(b.Name, b.Input)
 				w.started(b.ID, call)
+				w.watch.started(b.ID, call)
 				w.printf(who, "→ %s", call)
-				if w.ran != nil && b.Name == GeneralBash {
+				if b.Name == GeneralBash {
 					var in struct {
 						Command string `json:"command"`
 					}
 					_ = json.Unmarshal(b.Input, &in) // an input of another form names no command
-					w.ran(in.Command)
+					w.watch.ran(in.Command)
 				}
 			case "thinking":
 				w.text(who, "thinking", b.Thinking)
@@ -139,6 +143,7 @@ func (w *transcriptWriter) started(id, call string) {
 func (w *transcriptWriter) ended(who string, b contentBlock) {
 	call := w.calls[b.ToolUseID]
 	delete(w.calls, b.ToolUseID)
+	w.watch.ended(b.ToolUseID)
 	switch {
 	case b.IsError:
 		w.printf(who, "← tool error: %s", clip(string(b.Content), 300))
@@ -182,9 +187,13 @@ func toolSummary(name string, input json.RawMessage) string {
 	return clip(string(input), summaryLen)
 }
 
+// clip is s on one line, cut to at most n bytes, never inside a character.
 func clip(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if len(s) > n {
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n--
+		}
 		return s[:n] + "…"
 	}
 	return s

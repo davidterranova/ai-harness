@@ -114,15 +114,16 @@ func (l callLimit) over() bool { return !l.end.IsZero() && l.left <= 0 }
 
 // stoppedCall turns the error of an agent call that l bounded into a *jobDeadlineError when the job's
 // time ended it: a timeout counts for the limit that was due first when the call started, whatever the
-// clock says now (TD-5). A stop at the turn limit and a failed resume stay as they are, for the caller
-// to handle.
+// clock says now (TD-5). A stall, which came before the call's end (TD-5 of #808), a stop at the turn limit
+// and a failed resume stay as they are, for the caller to handle.
 func (s *Service) stoppedCall(err error, l callLimit) error {
 	var (
 		tout   *agent.TimeoutError
+		quiet  *agent.StalledError
 		turns  *agent.TurnLimitError
 		resume *agent.ResumeError
 	)
-	if _, limited := agent.UsageLimit(err); err == nil || limited || !l.job || errors.As(err, &turns) || errors.As(err, &resume) {
+	if _, limited := agent.UsageLimit(err); err == nil || limited || !l.job || errors.As(err, &quiet) || errors.As(err, &turns) || errors.As(err, &resume) {
 		return err
 	}
 	if errors.As(err, &tout) || !s.now().Before(l.end) {
@@ -164,16 +165,17 @@ func (s *Service) jobOver() bool {
 
 // stopped turns the error of an agent call or a check that failed after the job deadline into a
 // *jobDeadlineError. An error before the deadline stays as it is, and so does one that says which limit
-// ended the call (stoppedCall): an agent's own timeout, or a *jobDeadlineError.
+// ended the call (stoppedCall): an agent's own timeout, a stall, or a *jobDeadlineError.
 func (s *Service) stopped(err error) error {
 	if _, limited := agent.UsageLimit(err); limited {
 		return err // the run is deferred, whatever the clock says
 	}
 	var (
-		tout *agent.TimeoutError
-		jd   *jobDeadlineError
+		tout  *agent.TimeoutError
+		quiet *agent.StalledError
+		jd    *jobDeadlineError
 	)
-	if errors.As(err, &tout) || errors.As(err, &jd) {
+	if errors.As(err, &tout) || errors.As(err, &quiet) || errors.As(err, &jd) {
 		return err
 	}
 	if err != nil && s.jobOver() {

@@ -1294,6 +1294,9 @@ func addResult(dst *agent.Result, res agent.Result) {
 	dst.CacheReadTokens += res.CacheReadTokens
 	dst.CacheWriteTokens += res.CacheWriteTokens
 	dst.Delegation = res.Delegation
+	if res.LastTool != nil { // the newest
+		dst.LastTool = res.LastTool
+	}
 	dst.Problems = mergeProblems(dst.Problems, res.Problems)
 	for _, m := range res.Models {
 		if !slices.Contains(dst.Models, m) {
@@ -1334,9 +1337,7 @@ func (s *Service) RunChecks(ctx context.Context) (failed, output string, err err
 // checkStep is RunChecks with the result of each check, in the project's order; with all set, it goes on
 // past a failing check. A check the job deadline cut, and one that never ran, is not completed.
 func (s *Service) checkStep(ctx context.Context, all bool) (results []nextactions.CheckResult, failed, output string, err error) {
-	for _, c := range s.States.Project.Checks {
-		results = append(results, nextactions.CheckResult{Command: c, Result: nextactions.CheckNotCompleted})
-	}
+	results = s.checksNotCompleted()
 	for i, r := range results {
 		out, err := s.runCheck(ctx, r.Command)
 		var jd *jobDeadlineError
@@ -1356,6 +1357,15 @@ func (s *Service) checkStep(ctx context.Context, all bool) (results []nextaction
 		}
 	}
 	return results, failed, output, nil
+}
+
+// checksNotCompleted are the project's checks, in its order, each as not completed.
+func (s *Service) checksNotCompleted() []nextactions.CheckResult {
+	results := make([]nextactions.CheckResult, 0, len(s.States.Project.Checks))
+	for _, c := range s.States.Project.Checks {
+		results = append(results, nextactions.CheckResult{Command: c, Result: nextactions.CheckNotCompleted})
+	}
+	return results
 }
 
 // ask posts the agent's question and waits for a human answer (the next round). The question comes
