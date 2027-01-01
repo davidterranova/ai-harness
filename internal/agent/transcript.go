@@ -75,10 +75,15 @@ type contentBlock struct {
 
 func (w *transcriptWriter) line(raw []byte) {
 	var ev streamEvent
-	if json.Unmarshal(raw, &ev) != nil {
+	err := json.Unmarshal(raw, &ev)
+	// A complete event has a type, even when another field has a form the transcript does not know: it ends
+	// the silence all the same. A line that is no JSON, or a part of an event, leaves the type empty.
+	if ev.Type != "" {
+		w.watch.event()
+	}
+	if err != nil {
 		return
 	}
-	w.watch.event()
 	var blocks []contentBlock
 	_ = json.Unmarshal(ev.Message.Content, &blocks)
 	who := w.agent

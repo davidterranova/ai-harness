@@ -87,6 +87,9 @@ type callWatch struct {
 	silence silence
 	// seen are the records already logged. Only logStops uses it, never at the same time as another.
 	seen map[string]bool
+	// lockWarned is whether the log says that the Stop hook's lock cannot be read: once per call, not at
+	// every look. Only checkSilence uses it.
+	lockWarned bool
 
 	mu sync.Mutex
 	// commands are the Bash commands of the stream, as the agent wrote them. Those of ended calls stay: a
@@ -144,7 +147,8 @@ func (w *callWatch) start(stall func(length time.Duration)) (stop func()) {
 // checkSilence calls stall when the silence has reached the limit, and tells whether it did.
 func (w *callWatch) checkSilence(stall func(length time.Duration)) bool {
 	length, over, err := w.silence.over()
-	if err != nil {
+	if err != nil && !w.lockWarned {
+		w.lockWarned = true
 		w.log.Warn("the stop hook's lock cannot be read: its time counts as silence", "error", err)
 	}
 	if over {

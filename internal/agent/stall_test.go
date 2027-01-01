@@ -89,15 +89,24 @@ func TestEachEventEndsTheSilence(t *testing.T) {
 		}
 	}
 	const subagent = `{"type":"assistant","parent_tool_use_id":"scout","message":{"content":[{"type":"text","text":"x"}]}}`
-	for i := range 5 {
+	for _, event := range []string{
+		subagent, subagent, subagent,
+		`{"type":"rate_limit_event","rate_limit_info":{}}`,
+		// Fields of a form the transcript does not know, before and after the type.
+		`{"type":"system","subtype":"permission_denied","message":"no"}`,
+		`{"message":["no"],"num_turns":"two","type":"system"}`,
+	} {
 		clock.pass(minSilenceLimit - time.Second)
 		if stalls(w) {
-			t.Fatalf("stopped before event %d, sooner than the limit", i+1)
+			t.Fatalf("stopped before the event %s, sooner than the limit", event)
 		}
-		send(subagent + "\n")
+		send(event + "\n")
 	}
 	clock.pass(minSilenceLimit - time.Second)
-	send("a debug line\n" + subagent[:20])
+	if stalls(w) {
+		t.Fatal("the last event did not start the count again")
+	}
+	send("a debug line\n42\n" + subagent[:20])
 	clock.pass(time.Second)
 	if !stalls(w) {
 		t.Error("a line that is no event, or a part of an event, started the count again")
@@ -138,16 +147,19 @@ func TestTheStopHooksTimeIsNoSilence(t *testing.T) {
 	}
 }
 
-// #813: a lock that cannot be read never switches the limit off, and the log says so.
+// #813: a lock that cannot be read never switches the limit off, and the log says so once, not at every look.
 func TestALockThatCannotBeReadLeavesTheLimit(t *testing.T) {
 	clock := newHandClock()
 	var logs bytes.Buffer
 	w := newCallWatch(nil, slog.New(slog.NewTextHandler(&logs, nil)), minSilenceLimit, clock.now)
 	w.silence.lock = strings.Repeat("x", 5000) // a name too long to open
 	w.start(nil)()
+	if stalls(w) {
+		t.Error("stopped before the limit")
+	}
 	clock.pass(minSilenceLimit)
-	if !stalls(w) || !strings.Contains(logs.String(), "lock cannot be read") {
-		t.Errorf("log %q; want the call stopped and a warning", logs.String())
+	if !stalls(w) || strings.Count(logs.String(), "lock cannot be read") != 1 {
+		t.Errorf("log %q; want the call stopped and one warning", logs.String())
 	}
 	if _, err := HoldHookLock(filepath.Join(t.TempDir(), "gone", "hook.json")); err == nil {
 		t.Error("took a lock in a directory that does not exist")
