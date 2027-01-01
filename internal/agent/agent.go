@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"path"
 	"regexp"
@@ -702,6 +703,9 @@ type Request struct {
 	// Base is the branch the run's pull request targets (#461); in the job's sandbox, the call's
 	// commands and its Stop hook's checks get HARNESS_BASE=origin/<Base>. Empty sets no variable.
 	Base string
+	// Log gets an entry for each command of the call stopped at a limit (#812); it carries the issue and
+	// the agent. Nil discards.
+	Log *slog.Logger
 }
 
 // ResumeKind says why a call resumed the session of an earlier one; empty for a fresh call.

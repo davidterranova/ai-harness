@@ -226,7 +226,8 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 	}
 	ctx, closeTexts := s.openTexts(ctx) // a run that opened none owns this call's texts
 	defer closeTexts()
-	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a), StopHook: s.stopHookFor(a), Base: RunBase(ctx)}
+	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a), StopHook: s.stopHookFor(a), Base: RunBase(ctx),
+		Log: s.Log.With("issue", issue, "agent", a.Name)}
 	if s.callLimit(a, g).over() {
 		s.logNotStarted("agent call not started: the job's time ran out", issue, a, g)
 		return agent.Result{Delegation: req.Delegation}, &jobDeadlineError{timeout: s.JobTimeout}

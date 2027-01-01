@@ -161,7 +161,7 @@ func runEval(ctx context.Context, args []string, stdout, stderr io.Writer, geten
 	}
 	// The eval's scoring runs in the same sandbox as a job's checks, settled from that project.yaml and
 	// probed before any agent call (TD-9).
-	sb, stopSandbox := startSandbox(ctx, proj.Sandbox.AllowDomains, sandbox.HostSystem(), 0, log)
+	sb, stopSandbox := startSandbox(ctx, proj, sandbox.HostSystem(), 0, log)
 	defer stopSandbox()
 	runner, err := evalRunner(agents.Claude, proj.Claude.Auth, os.Environ(), getenv, log, f.dryRun, sb)
 	if err != nil {

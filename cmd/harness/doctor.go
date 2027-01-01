@@ -50,7 +50,7 @@ func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer, get
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	sb, stop := startSandbox(ctx, proj.Sandbox.AllowDomains, sandbox.HostSystem(), 0, log)
+	sb, stop := startSandbox(ctx, proj, sandbox.HostSystem(), 0, log)
 	defer stop()
 	var exe string
 	if sb != nil {

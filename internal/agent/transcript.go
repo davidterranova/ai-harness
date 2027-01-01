@@ -20,6 +20,8 @@ type transcriptWriter struct {
 	// subModels holds, per subagent (its parent tool call), the model of its last event that named one,
 	// for the lines of its tool results.
 	subModels map[string]string
+	// ran, when set, gets the command of each Bash call, a subagent's included.
+	ran func(command string)
 }
 
 func (w *transcriptWriter) Write(p []byte) (int, error) {
@@ -98,6 +100,13 @@ func (w *transcriptWriter) line(raw []byte) {
 				call := b.Name + " " + toolSummary(b.Name, b.Input)
 				w.started(b.ID, call)
 				w.printf(who, "→ %s", call)
+				if w.ran != nil && b.Name == GeneralBash {
+					var in struct {
+						Command string `json:"command"`
+					}
+					_ = json.Unmarshal(b.Input, &in) // an input of another form names no command
+					w.ran(in.Command)
+				}
 			case "thinking":
 				w.text(who, "thinking", b.Thinking)
 			case "text":
@@ -158,16 +167,19 @@ func (w *transcriptWriter) printf(who, format string, a ...any) {
 	_, _ = fmt.Fprintf(w.out, "[%s] %s\n", who, fmt.Sprintf(format, a...))
 }
 
+// summaryLen is how much of a tool call a log line shows.
+const summaryLen = 200
+
 // toolSummary is the part of a tool call worth a log line: the command, the file or the pattern.
 func toolSummary(name string, input json.RawMessage) string {
 	var in map[string]any
 	_ = json.Unmarshal(input, &in)
 	for _, key := range []string{"command", "file_path", "pattern", "path", "url"} {
 		if v, ok := in[key].(string); ok {
-			return clip(v, 200)
+			return clip(v, summaryLen)
 		}
 	}
-	return clip(string(input), 200)
+	return clip(string(input), summaryLen)
 }
 
 func clip(s string, n int) string {

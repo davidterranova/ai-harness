@@ -230,6 +230,23 @@ What only a working copy can tell, such as whether a merge conflicts, counts as 
 - The gain needs `runners.sync` to name **other runners than `runners.agent`**. With the same runners, each decision takes one of the agents' slots.
 - **No agent starts while no `runners.sync` runner is available**: every event, an `/ai` command included, waits for its decision first. `runners.sync` also gets one more short job per event of `agents.yaml`, which a private GitHub repository with GitHub-hosted runners is billed for.
 
+## The time limit of a command
+
+The engine stops an agent's Bash command that has run for 10 minutes, so that one command that never returns does not use up the whole run. A repository whose commands need another limit sets it in `.ai-harness/project.yaml`, from a release after `v0.26.0`:
+
+```yaml
+limits:
+  command_timeout: 15m
+```
+
+**The value** is a duration of more than 0 (`90s`, `15m`, `1h`). Anything else is refused, by `harness validate` too. A missing or empty key means 10 minutes. It is one limit for the repository: there is none per agent or per command.
+
+**What it covers:** every Bash command of every agent, those of its subagents and the commands it runs in the background included. It does not cover the [checks at stop](limits-and-cost.md#the-turn-limit-and-retries) nor the engine's own checks, which have 15 minutes each.
+
+**At the limit**, the engine stops the command with every process it started, a detached one included. The agent keeps what the command had printed, and gets exit status 124 and a message that names the limit and advises running the checks separately. Its session goes on. The job log has an entry for each stop ([The run log](troubleshooting.md#the-run-log)).
+
+The limit is read once, when the job starts: a change of `project.yaml` in the checkout during a run has no effect on that run. The end of the agent's call still stops a command earlier, so a limit longer than the agent's `timeout` never applies.
+
 ## CI workflows
 
 `ci_workflows` in `.ai-harness/project.yaml` names the repository's CI workflows, from a release after `v0.24.0`. When one of them ends, whatever its result, a full reconcile starts at once instead of within 15 minutes, so that [`needs/you`](other-workflows.md#the-label-needsyou), [a CI fix round](review.md#when-ci-failed) and [the merge of a ready part](involvement-level.md#the-merge-of-parts) follow sooner:

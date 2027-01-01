@@ -21,6 +21,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/preflight"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 )
 
@@ -45,6 +46,9 @@ func runSandboxExec(ctx context.Context, args []string, stderr io.Writer) error 
 	}
 	if *config != "" {
 		err := runShellPrefix(ctx, *config, *dir, *tmp, argv, os.Stdin, os.Stdout, os.Stderr)
+		if errors.As(err, new(*commandStopError)) {
+			os.Exit(commandStopStatus) // the reason is on stderr already
+		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			os.Exit(exit.ExitCode())
@@ -93,6 +97,9 @@ func runSandboxExec(ctx context.Context, args []string, stderr io.Writer) error 
 // needs the policy and the hook state the sandbox hides or keeps read-only, and runs its checks in the
 // sandbox itself. The scout guard's hook command is the second exception. Any other command, a hook
 // command with anything added included, runs in the sandbox.
+//
+// A command in the sandbox runs no longer than the configuration's CommandTimeout (runLimited); the two
+// hooks above have no such limit.
 func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cfg, err := agent.ReadHookSandbox(config)
 	if err != nil {
@@ -114,6 +121,9 @@ func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string,
 	if sb == nil || dir == "" || tmp == "" {
 		return errors.New("sandbox-exec: the sandbox configuration names no policy, checkout or temporary directory")
 	}
+	if cfg.CommandTimeout <= 0 {
+		return errors.New("sandbox-exec: the sandbox configuration gives no time limit for a command")
+	}
 	texts, err := textsToBind(cfg)
 	if err != nil {
 		return fmt.Errorf("sandbox-exec: %w", err)
@@ -122,12 +132,60 @@ func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string,
 	if texts != "" {
 		spec.ReadOnly = []string{texts}
 	}
-	cmd := sandbox.Command(ctx, spec)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
-	if err := cmd.Run(); err != nil {
+	err = runLimited(ctx, cfg.CommandTimeout, func(ctx context.Context) *exec.Cmd {
+		cmd := sandbox.Command(ctx, spec)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+		return cmd
+	})
+	var stop *commandStopError
+	if errors.As(err, &stop) {
+		// The record first: once the reason is out and this process has exited, the runner may end the call.
+		record := agent.CommandStop{Command: command, Reason: agent.StopReasonTime, Limit: stop.limit}
+		if rerr := agent.WriteCommandStop(filepath.Dir(config), record); rerr != nil {
+			_, _ = fmt.Fprintf(stderr, "\nharness: the job log will not show this stop: %v", rerr)
+		}
+		_, _ = fmt.Fprintf(stderr, "\nharness: %s\n", stop.Error())
+	}
+	if err != nil {
 		return fmt.Errorf("sandbox-exec: %w", err)
 	}
 	return nil
+}
+
+// commandStopStatus is the exit status of a command stopped at the time limit, as timeout(1) gives it.
+const commandStopStatus = 124
+
+// commandStopError says that the shell prefix stopped a command at its time limit, in the words the agent
+// reads.
+type commandStopError struct{ limit time.Duration }
+
+func (e *commandStopError) Error() string {
+	return fmt.Sprintf("this command was stopped, with every process it had started: it ran for %s, the time limit of a command. "+
+		"Its output up to then is above. Do not run it again as it is: run the checks separately, one per command, so that each ends within the limit.", e.limit)
+}
+
+// errCommandLimit is the cause of a context that ended at the command time limit.
+var errCommandLimit = errors.New("the command reached its time limit")
+
+// runLimited runs the command that build makes, bwrap, no longer than limit (#812, TD-1 of #808). At the
+// limit it kills bwrap, whose PID namespace takes every process of the sandbox with it, waits for it and
+// returns a *commandStopError. A command that ends by itself keeps its own outcome, also right at the limit.
+func runLimited(ctx context.Context, limit time.Duration, build func(context.Context) *exec.Cmd) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, limit, errCommandLimit)
+	defer cancel()
+	cmd := build(ctx)
+	err := cmd.Run()
+	// ProcessState is nil when bwrap did not start.
+	if cmd.ProcessState == nil || !errors.Is(context.Cause(ctx), errCommandLimit) {
+		return err
+	}
+	switch {
+	case !cmd.ProcessState.Exited():
+		return &commandStopError{limit: limit}
+	case cmd.ProcessState.Success():
+		return nil // os/exec gives the context's error to a command that ended as the limit passed
+	}
+	return err
 }
 
 // textsToBind is the run's directory of full texts the shell prefix binds read-only (#547, TD-1): the
@@ -195,7 +253,10 @@ type jobSandbox struct {
 	// Base is the run's base of a call's sandbox (the shell prefix, check-hook), from the call's files;
 	// empty for the engine's own, whose checks take the base of their run (dispatch.RunBase).
 	Base string
-	Err  error
+	// CommandTimeout is how long an agent's command may run, from the project.yaml the engine loaded
+	// (#812). The engine's own checks have a limit of their own (checkTimeout).
+	CommandTimeout time.Duration
+	Err            error
 	// Cred is the job's credential proxy, started by sandboxedRunner (TD-3); nil before.
 	Cred *credproxy.Proxy
 }
@@ -210,11 +271,12 @@ func (sb *jobSandbox) spec(dir, tmp, base string, args []string) sandbox.Spec {
 	}
 }
 
-// startSandbox sets the job's sandbox up: the run directory, the policy file, the egress proxy, and
-// the probe (TD-9). It never fails: a sandbox that cannot start is returned with Err set, logged with
-// the issue. stop ends the proxy and removes the run directory.
-func startSandbox(ctx context.Context, extraDomains []string, sys sandbox.System, issue int64, log *slog.Logger) (sb *jobSandbox, stop func()) {
-	sb = &jobSandbox{Policy: sandbox.NewPolicy(extraDomains), Home: os.Getenv("HOME"), HostTmp: os.TempDir()}
+// startSandbox sets the job's sandbox up from proj, the project.yaml the engine loaded: the run
+// directory, the policy file, the egress proxy, and the probe (TD-9). It never fails: a sandbox that
+// cannot start is returned with Err set, logged with the issue. stop ends the proxy and removes the run
+// directory.
+func startSandbox(ctx context.Context, proj project.Config, sys sandbox.System, issue int64, log *slog.Logger) (sb *jobSandbox, stop func()) {
+	sb = &jobSandbox{Policy: sandbox.NewPolicy(proj.Sandbox.AllowDomains), CommandTimeout: proj.CommandLimit(), Home: os.Getenv("HOME"), HostTmp: os.TempDir()}
 	stop = func() {}
 	// The credential proxy sandboxedRunner starts ends with the job too.
 	defer func() {
@@ -489,7 +551,7 @@ func (sb *jobSandbox) hookSandbox() *agent.HookSandbox {
 	if sb == nil || sb.Err != nil {
 		return nil
 	}
-	return &agent.HookSandbox{Policy: sb.PolicyFile, Socket: sb.Socket, RunDir: sb.RunDir, Bwrap: sb.Bwrap, Caches: sb.Caches, HostTmp: sb.HostTmp}
+	return &agent.HookSandbox{Policy: sb.PolicyFile, Socket: sb.Socket, RunDir: sb.RunDir, Bwrap: sb.Bwrap, Caches: sb.Caches, HostTmp: sb.HostTmp, CommandTimeout: sb.CommandTimeout}
 }
 
 // hookJobSandbox is the sandbox of `harness check-hook` and of the shell prefix, from its configuration
