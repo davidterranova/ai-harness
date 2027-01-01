@@ -1,7 +1,9 @@
 package workflowfile
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -84,7 +86,7 @@ func TestWritten(t *testing.T) {
 }
 
 // TestWrittenAliases: the aliases inside a value are resolved, save one of a value that holds it, which has
-// no end and stays an alias one level down.
+// no end and stays an alias one level down, and those past the limit of the whole value.
 func TestWrittenAliases(t *testing.T) {
 	for runsOn, want := range map[string]string{
 		"{group: &g big, labels: [*g]}": "{group: big, labels: [big]}",
@@ -97,5 +99,35 @@ func TestWrittenAliases(t *testing.T) {
 		if got := jobs["j"].Written(KeyRunsOn); got != want {
 			t.Errorf("Written of %s = %s, want %s", runsOn, got, want)
 		}
+	}
+
+	// Nested aliases, ten per level, would grow the value tenfold with each level.
+	var file strings.Builder
+	file.WriteString("x0: &x0 [" + strings.Repeat("l,", 10) + "]\n")
+	for level := 1; level <= 8; level++ {
+		fmt.Fprintf(&file, "x%d: &x%d [%s]\n", level, level, strings.Repeat(fmt.Sprintf("*x%d,", level-1), 10))
+	}
+	file.WriteString("jobs:\n  j:\n    runs-on: *x8\n    container: [*x8]\n    timeout-minutes: {a: *x8, b: *x8}\n")
+	jobs, err := Jobs(file.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{KeyRunsOn, KeyContainer, KeyTimeout} {
+		got := jobs["j"].Written(key)
+		if len(got) > 2000 {
+			t.Errorf("Written(%s) of nested aliases has %d bytes, want a short text", key, len(got))
+		}
+		if !strings.Contains(got, "[l, l,") || !strings.Contains(got, "'*x7'") {
+			t.Errorf("Written(%s) of nested aliases = %s, want the first ones resolved and the rest as written", key, got)
+		}
+	}
+
+	// The limit counts what aliases add, so a long value without them does not use it up.
+	jobs, err = Jobs("x: &x big\njobs:\n  j:\n    runs-on: {labels: [" + strings.Repeat("l, ", 2*maxAliased) + "*x]}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := jobs["j"].Written(KeyRunsOn); !strings.HasSuffix(got, "l, big]}") {
+		t.Errorf("Written of a long value = %s, want its alias resolved", got)
 	}
 }

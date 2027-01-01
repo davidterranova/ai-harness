@@ -71,25 +71,40 @@ func (j Job) Written(key string) string {
 	if n.Kind == 0 {
 		return ""
 	}
-	out, err := yaml.Marshal(inFlow(&n))
+	out, err := yaml.Marshal(new(flowCopy).node(&n, false))
 	if err != nil {
 		return n.Value // empty but for a scalar
 	}
 	return strings.Join(strings.Fields(string(out)), " ")
 }
 
-// inFlow is a copy of a node in flow style, without its comments and with its aliases resolved. within are
-// the nodes that hold it: an alias of one of them has no end, so it stays as written.
-func inFlow(n *yaml.Node, within ...*yaml.Node) *yaml.Node {
-	alias := n.Value
-	n = resolve(n)
-	if slices.Contains(within, n) {
-		return &yaml.Node{Kind: yaml.ScalarNode, Value: "*" + alias}
+// maxAliased is how many nodes the aliases of one value may add to its copy. Aliases of aliases grow it
+// exponentially, so without a limit a file of a few hundred bytes takes all the memory.
+const maxAliased = 100
+
+// flowCopy copies one value in flow style, without its comments and with its aliases resolved.
+type flowCopy struct {
+	aliased int // the nodes copied through an alias so far, in the whole value
+}
+
+// node is the copy of a node; aliased tells whether an alias led to it, and within are the nodes that hold
+// it. An alias of one of them has no end, so it stays as written, and so does each alias past maxAliased.
+func (f *flowCopy) node(n *yaml.Node, aliased bool, within ...*yaml.Node) *yaml.Node {
+	if n.Kind == yaml.AliasNode {
+		name := n.Value
+		n = resolve(n)
+		if f.aliased >= maxAliased || slices.Contains(within, n) {
+			return &yaml.Node{Kind: yaml.ScalarNode, Value: "*" + name}
+		}
+		aliased = true
+	}
+	if aliased {
+		f.aliased++
 	}
 	out := &yaml.Node{Kind: n.Kind, Tag: n.Tag, Value: n.Value, Style: n.Style | yaml.FlowStyle}
 	within = append(slices.Clone(within), n)
 	for _, c := range n.Content {
-		out.Content = append(out.Content, inFlow(c, within...))
+		out.Content = append(out.Content, f.node(c, aliased, within...))
 	}
 	return out
 }
