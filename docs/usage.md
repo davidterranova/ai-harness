@@ -71,6 +71,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
       - [The automatic continuation](usage/limits-and-cost.md#the-automatic-continuation)
     - [The partial merge of a stopped `/ai resolve-conflicts`](usage/limits-and-cost.md#the-partial-merge-of-a-stopped-ai-resolve-conflicts)
   - [What it costs](usage/limits-and-cost.md#what-it-costs)
+    - [Learning from other repositories](usage/limits-and-cost.md#learning-from-other-repositories)
     - [The memory of a run](usage/limits-and-cost.md#the-memory-of-a-run)
     - [Statistics](usage/limits-and-cost.md#statistics)
     - [Known causes of problem lines](usage/limits-and-cost.md#known-causes-of-problem-lines)

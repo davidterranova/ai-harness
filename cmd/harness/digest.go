@@ -53,10 +53,15 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 	if err != nil {
 		return err
 	}
+	log := slog.New(slog.NewTextHandler(stderr, nil))
 	return digestJob{
 		start: start, client: homeClient, bot: bot, repo: cfg.Repo, serverURL: cfg.URL, harnessDir: *harnessDir,
 		days: *days, dryRun: *dryRun, noRetro: *noRetro,
-		stdout: stdout, getenv: getenv, log: slog.New(slog.NewTextHandler(stderr, nil)),
+		openSource: func(repo string) (stats.Source, error) { return openSource(cfg, repo) },
+		runner: func(agents agent.Config, proj project.Config) agent.Runner {
+			return claudeRunner(agents.Claude, proj.Claude.Auth, os.Environ(), getenv, log)
+		},
+		stdout: stdout, getenv: getenv, log: log,
 	}.run(ctx)
 }
 
@@ -69,9 +74,13 @@ type digestJob struct {
 	harnessDir      string
 	days            int
 	dryRun, noRetro bool
-	stdout          io.Writer
-	getenv          func(string) string
-	log             *slog.Logger
+	// openSource opens a repository of HARNESS_LEARN_REPOS, to read it only; runner runs the retro. Neither
+	// is called with --no-retro.
+	openSource func(repo string) (stats.Source, error)
+	runner     func(agent.Config, project.Config) agent.Runner
+	stdout     io.Writer
+	getenv     func(string) string
+	log        *slog.Logger
 }
 
 func (j digestJob) run(ctx context.Context) error {
@@ -85,7 +94,8 @@ func (j digestJob) run(ctx context.Context) error {
 		return err
 	}
 	budgets.T = cache
-	repo := digest.Collect(ctx, j.repo, cache, j.bot, budgets, signals{budgets}, j.causes(), before, from, to, j.log)
+	causes := j.causes()
+	repo := digest.Collect(ctx, j.repo, cache, j.bot, budgets, signals{budgets}, causes, before, from, to, j.log)
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
@@ -123,17 +133,22 @@ func (j digestJob) run(ctx context.Context) error {
 		Deadline: deadline, JobTimeout: defaultJobTimeout, MemoryLimit: memoryLimit,
 		Memory: memwatch.Files{Root: "/"},
 	}
+	learn, learns := digest.ParseLearnRepos(j.getenv(digest.LearnReposVar), j.repo)
 	return retroStep{
 		svc: svc, src: j.client, repo: repo, body: body, digest: number, to: to, serverURL: j.serverURL,
 		off: j.noRetro, paused: isTrue(j.getenv("HARNESS_PAUSED")), dryRun: j.dryRun, stdout: j.stdout,
 		plan: func() ([]byte, error) { return os.ReadFile(filepath.Join(dir, digest.PlanFile)) },
-		load: func() (agent.Config, agent.Runner, error) {
+		load: func() (agent.Config, func() agent.Runner, error) {
 			proj := stats.ReadProject(ctx, j.client, j.log)
 			agents, err := retroAgents(j.harnessDir, proj)
 			if err != nil {
 				return agent.Config{}, nil, err
 			}
-			return agents, claudeRunner(agents.Claude, proj.Claude.Auth, os.Environ(), j.getenv, j.log), nil
+			return agents, func() agent.Runner { return j.runner(agents, proj) }, nil
+		},
+		learns: learns, learn: learn,
+		sources: digest.SourceReader{
+			Open: j.openSource, Causes: causes, Fixes: cache, Bot: j.bot, ServerURL: j.serverURL, From: from, To: to, Now: time.Now, Log: j.log,
 		},
 	}.run(ctx)
 }
@@ -177,14 +192,25 @@ type retroStep struct {
 	paused    bool
 	dryRun    bool
 	stdout    io.Writer
-	// plan reads docs/plans/harness-improvements.md from the checkout; load gives the agents and the
-	// runner, only when the agent is to run.
+	// plan reads docs/plans/harness-improvements.md from the checkout; load gives the agents, and what
+	// makes their runner, called only when the agent is to run.
 	plan func() ([]byte, error)
-	load func() (agent.Config, agent.Runner, error)
+	load func() (agent.Config, func() agent.Runner, error)
+	// learns tells that the operator lists sources (#840): learn are the ones to read, and sources reads
+	// them, until the end this step sets.
+	learns  bool
+	learn   []digest.LearnRepo
+	sources digest.SourceReader
 }
 
+// learnMargin is the time kept between the last read of a source and the retro's own timeout, for what
+// runAgent does before the call: the attachments of the digest's own evidence (2 minutes at most) and the
+// deferred tickets (TD-2 of #840).
+const learnMargin = 3 * time.Minute
+
 // run checks, in the order of the ticket's flowchart, --no-retro, the pause, the collection and a quiet
-// week, then runs the retro; each skip but --no-retro is noted instead (FR-2, FR-4, FR-13, EC-12).
+// week, then runs the retro; each skip but --no-retro is noted instead (FR-2, FR-4, FR-13, EC-12). The
+// sources are read before the quiet check, once nothing else can stop the retro (TD-3 of #840).
 func (st retroStep) run(ctx context.Context) error {
 	if st.off {
 		return nil
@@ -199,28 +225,46 @@ func (st retroStep) run(ctx context.Context) error {
 func (st retroStep) retro(ctx context.Context) dispatch.RetroResult {
 	s := st.svc
 	if st.paused {
-		return s.RetroNote(ctx, st.digest, dispatch.RetroPausedNote, st.dryRun)
+		return s.RetroNote(ctx, st.digest, dispatch.RetroPausedNote, nil, st.dryRun)
 	}
 	if st.repo.Err != nil {
-		return s.RetroNote(ctx, st.digest, dispatch.RetroInputsNote(st.repo.Err), st.dryRun)
+		return s.RetroNote(ctx, st.digest, dispatch.RetroInputsNote(st.repo.Err), nil, st.dryRun)
 	}
 	closed, err := digest.ClosedSince(ctx, st.src, st.to)
 	if err != nil {
 		s.Log.Error("retro inputs not read", "issue", st.digest, "agent", dispatch.RetroAgent, "error", err)
-		return s.RetroNote(ctx, st.digest, dispatch.RetroInputsNote(err), st.dryRun)
+		return s.RetroNote(ctx, st.digest, dispatch.RetroInputsNote(err), nil, st.dryRun)
 	}
 	overview, note := st.overview()
 	in := digest.RetroInput(st.repo, st.body, closed, overview, note, st.serverURL)
-	if in.Quiet() {
-		return s.RetroNote(ctx, st.digest, dispatch.RetroQuietNote, st.dryRun)
+	if !st.learns && in.Quiet() {
+		return s.RetroNote(ctx, st.digest, in.QuietNote(), nil, st.dryRun)
 	}
 	agents, runner, err := st.load()
+	if err == nil && st.learns {
+		in.Sources, err = st.readSources(ctx, agents)
+	}
 	if err != nil {
 		s.Log.Error("retro not started", "issue", st.digest, "agent", dispatch.RetroAgent, "error", err)
-		return s.RetroNote(ctx, st.digest, "The retro could not start: "+err.Error(), st.dryRun)
+		return s.RetroNote(ctx, st.digest, "The retro could not start: "+err.Error(), nil, st.dryRun)
 	}
-	s.Agents, s.Runner = agents, runner
+	if in.Quiet() {
+		return s.RetroNote(ctx, st.digest, in.QuietNote(), in.Sources, st.dryRun)
+	}
+	s.Agents, s.Runner = agents, runner()
 	return s.Retro(ctx, st.digest, in, st.dryRun)
+}
+
+// readSources reads the sources, and leaves the retro its whole timeout before the job deadline (NFR-1 of
+// #840). Its error is a retro that is not defined: no source is read then.
+func (st retroStep) readSources(ctx context.Context, agents agent.Config) (*dispatch.RetroSources, error) {
+	a, err := agents.Agent(dispatch.RetroAgent)
+	if err != nil {
+		return nil, err
+	}
+	reader := st.sources
+	reader.End = st.svc.Deadline.Add(-a.Timeout - learnMargin)
+	return reader.Read(ctx, st.learn), nil
 }
 
 // overview is the plan's Overview section, or why the task has none (EC-11).

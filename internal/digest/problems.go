@@ -59,6 +59,10 @@ type Problem struct {
 type ProblemRun struct {
 	At    time.Time
 	Place stats.Place
+	// Engine is the engine version the run's comment names, empty when it names none, and Texts the texts
+	// of the row the run reported, sorted.
+	Engine string
+	Texts  []string
 }
 
 // Label is the text the row is shown and sorted by: the cause's name, or the unmatched text.
@@ -133,12 +137,13 @@ func problemRows(tickets []stats.Ticket, list knowncauses.List, from, to time.Ti
 					out = append(out, p)
 				}
 				p.Texts = addSorted(p.Texts, text)
-				if slices.Contains(counted, p) {
-					continue
+				if !slices.Contains(counted, p) {
+					counted = append(counted, p)
+					p.Agents = addSorted(p.Agents, run.Agent)
+					p.Runs = append(p.Runs, ProblemRun{At: run.At, Place: run.Place, Engine: run.Engine})
 				}
-				counted = append(counted, p)
-				p.Agents = addSorted(p.Agents, run.Agent)
-				p.Runs = append(p.Runs, ProblemRun{At: run.At, Place: run.Place})
+				last := &p.Runs[len(p.Runs)-1] // this run's
+				last.Texts = addSorted(last.Texts, text)
 			}
 		}
 	}

@@ -18,7 +18,9 @@ import (
 // has no rank (0). rankRefined, rankSplit and rankOriginal have no section in the implementer's round:
 // the refiner's, the challenger's and the architect's tasks use them.
 const (
-	rankDiscussion = iota + 1
+	// rankSources is the retro's evidence from other repositories (#840): cut before all the rest.
+	rankSources = iota + 1
+	rankDiscussion
 	rankReviewFeedback
 	rankDescription
 	// rankHandoffPatches is the reviewer's current CI patches (#541): cut after the description, whose
@@ -66,6 +68,9 @@ type section struct {
 	// architect's refined ticket, design and split): its cut note asks it to read the whole text
 	// first and keep what it was not shown (#466, FR-8).
 	rewrite bool
+	// foreign marks a part whose text comes from another repository (#840): the engine downloads none of
+	// the attachments it links.
+	foreign bool
 }
 
 // rewritten is s marked as a part the agent rewrites (rewrite).

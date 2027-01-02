@@ -22,6 +22,9 @@ type RetroRun struct {
 	// Cause is the cause its record gives, empty when none; FirstLine the first line of the comment that
 	// reports it, empty for a review or a line comment; Link the link to that comment.
 	Cause, FirstLine, Link string
+	// Engine is the engine version of the run, empty when its comment names none. The task shows it for
+	// the runs of a source only (A-4 of #840).
+	Engine string
 }
 
 // RetroCause is a known cause of the `PROBLEM:` lines of the period (#755), with its state in words, the
@@ -67,12 +70,23 @@ type RetroInput struct {
 	// Overview is the Overview section of docs/plans/harness-improvements.md; OverviewNote says why it
 	// is missing, when it is (EC-11).
 	Overview, OverviewNote string
+	// Sources are the repositories of HARNESS_LEARN_REPOS (#840); nil when the variable lists no entry,
+	// and the retro is then as without them.
+	Sources *RetroSources
 }
 
-// Quiet reports a week with no failed or deferred run, no `PROBLEM:` line and no `/ai fix` comment:
-// the retro does not run (FR-4, A-2).
+// Quiet reports a week with no failed or deferred run, no `PROBLEM:` line and no `/ai fix` comment, in
+// the repository and in every source that was read: the retro does not run (FR-4, A-2).
 func (in RetroInput) Quiet() bool {
-	return len(in.Runs) == 0 && len(in.Causes) == 0 && len(in.Problems) == 0 && len(in.Fixes) == 0
+	return len(in.Runs) == 0 && len(in.Causes) == 0 && len(in.Problems) == 0 && len(in.Fixes) == 0 && in.Sources.quiet()
+}
+
+// QuietNote is the note of a quiet week: it claims no more than what was read (EC-6 of #840).
+func (in RetroInput) QuietNote() string {
+	if len(in.Sources.unread()) > 0 {
+		return retroNothingReadNote
+	}
+	return RetroQuietNote
 }
 
 // RetroAction is what the engine does with the retro's outcome.
@@ -88,7 +102,10 @@ const (
 
 // The notes of a retro that did not run (FR-4, FR-13, EC-12).
 const (
-	RetroQuietNote  = "The week was quiet: no failed or deferred run, no `PROBLEM:` line and no `/ai fix` comment, so the retro did not run."
+	RetroQuietNote = "The week was quiet: no failed or deferred run, no `PROBLEM:` line and no `/ai fix` comment, so the retro did not run."
+	// retroNothingReadNote is the quiet note when a source could not be read.
+	retroNothingReadNote = "No evidence was found in what was read: no failed or deferred run, no `PROBLEM:` line and no `/ai fix` comment, so the retro did not run."
+
 	RetroPausedNote = "The harness is paused (the `HARNESS_PAUSED` Actions variable), so the retro did not run."
 )
 
@@ -131,9 +148,10 @@ const retroNoResume = "the retro is not resumed at its turn limit"
 func (s *Service) Retro(ctx context.Context, digest int64, in RetroInput, dryRun bool) RetroResult {
 	ctx, closeTexts := s.openTexts(ctx) // the full texts of every agent call of the run (#466)
 	defer closeTexts()
+	aside := retroAside{unread: in.Sources.unread()}
 	a, err := s.Agents.Agent(RetroAgent)
 	if err != nil {
-		return s.retroFailed(ctx, digest, nil, nil, nil, fmt.Errorf("agent %s: %w", RetroAgent, err), dryRun)
+		return s.retroFailed(ctx, digest, nil, nil, nil, aside, fmt.Errorf("agent %s: %w", RetroAgent, err), dryRun)
 	}
 	g := &resumeGate{never: retroNoResume, memory: s.newMemory()}
 	defer func() { s.logMemory(digest, a.Name, g) }()
@@ -151,7 +169,7 @@ func (s *Service) Retro(ctx context.Context, digest int64, in RetroInput, dryRun
 		total.Text, total.SessionID = res.Text, res.SessionID
 		session = res.SessionID
 		if err != nil {
-			return s.retroFailed(ctx, digest, &a, g, ran(g, total), err, dryRun)
+			return s.retroFailed(ctx, digest, &a, g, ran(g, total), aside, err, dryRun)
 		}
 		var problems []string
 		rep, problems = parseRetroReport(res.Text)
@@ -159,15 +177,16 @@ func (s *Service) Retro(ctx context.Context, digest int64, in RetroInput, dryRun
 			break
 		}
 		if attempt == MaxAttempts {
-			return s.retroFailed(ctx, digest, &a, g, &total, ofWork(fmt.Errorf("the agent gave no usable report: %s", strings.Join(problems, " "))), dryRun)
+			return s.retroFailed(ctx, digest, &a, g, &total, aside, ofWork(fmt.Errorf("the agent gave no usable report: %s", strings.Join(problems, " "))), dryRun)
 		}
 		t = fixedTask(followUpPart, strings.Join(problems, "\n")+"\n\n"+retroRetry)
 	}
 	out := RetroResult{Report: strings.TrimSpace(total.Text), Dropped: rep.dropped}
+	aside.suggestions, aside.leftOut = in.Sources.judge(rep.suggestions)
 	u := s.retroUsage(digest).measuredBy(g)
 	if rep.none {
 		out.Action, out.Reason = RetroNone, rep.reason
-		out.Comment = fmt.Sprintf("🔁 **Weekly retro**: no change proposed. %s\n\n%s", rep.reason, s.closing(u, a, total, usage.OK))
+		out.Comment = aside.comment("no change proposed. "+rep.reason, s.closing(u, a, total, usage.OK))
 		return s.retroComment(ctx, digest, out, dryRun)
 	}
 	out.Title, out.Body = rep.title, rep.body+"\n\n"+retroLinkLine(digest)
@@ -177,29 +196,29 @@ func (s *Service) Retro(ctx context.Context, digest int64, in RetroInput, dryRun
 		if !dup.Open {
 			state = "recently closed"
 		}
-		out.Comment = fmt.Sprintf("🔁 **Weekly retro**: it proposed “%s”, which has the title of the %s issue #%d, so no issue was opened.%s\n\n%s",
-			oneLine(rep.title), state, dup.Number, droppedLines(rep.dropped), s.closing(u, a, total, usage.OK))
+		out.Comment = aside.comment(fmt.Sprintf("it proposed “%s”, which has the title of the %s issue #%d, so no issue was opened.%s",
+			oneLine(rep.title), state, dup.Number, droppedLines(rep.dropped)), s.closing(u, a, total, usage.OK))
 		return s.retroComment(ctx, digest, out, dryRun)
 	}
 	out.Action = RetroOpen
 	if !dryRun {
 		is, err := s.T.CreateIssue(ctx, rep.title, out.Body, nil)
 		if err != nil {
-			f := s.retroFailed(ctx, digest, &a, g, &total, fmt.Errorf("open the proposed issue “%s”: %w", oneLine(rep.title), err), dryRun)
+			f := s.retroFailed(ctx, digest, &a, g, &total, aside, fmt.Errorf("open the proposed issue “%s”: %w", oneLine(rep.title), err), dryRun)
 			f.Report, f.Title, f.Body, f.Dropped = out.Report, out.Title, out.Body, out.Dropped
 			return f
 		}
 		out.Issue = is.Number
 		s.Log.Info("retro opened an issue", "issue", digest, "agent", a.Name, "opened", is.Number)
 	}
-	out.Comment = fmt.Sprintf("🔁 **Weekly retro**: it proposed %s.%s\n\n%s", issueRef(out.Issue, rep.title), droppedLines(rep.dropped), s.closing(u, a, total, usage.OK))
+	out.Comment = aside.comment(fmt.Sprintf("it proposed %s.%s", issueRef(out.Issue, rep.title), droppedLines(rep.dropped)), s.closing(u, a, total, usage.OK))
 	return s.retroComment(ctx, digest, out, dryRun)
 }
 
-// RetroNote posts note on the digest issue for a retro that did not run (FR-4, FR-13, EC-12), or
-// returns it only, in a dry run.
-func (s *Service) RetroNote(ctx context.Context, digest int64, note string, dryRun bool) RetroResult {
-	out := RetroResult{Action: RetroSkipped, Reason: note, Comment: "🔁 **Weekly retro**: " + note}
+// RetroNote posts note on the digest issue for a retro that did not run (FR-4, FR-13, EC-12), with the
+// sources that could not be read (nil when none was to be), or returns it only, in a dry run.
+func (s *Service) RetroNote(ctx context.Context, digest int64, note string, sources *RetroSources, dryRun bool) RetroResult {
+	out := RetroResult{Action: RetroSkipped, Reason: note, Comment: retroAside{unread: sources.unread()}.comment(note, "")}
 	return s.retroComment(ctx, digest, out, dryRun)
 }
 
@@ -213,24 +232,25 @@ func ran(g *resumeGate, total agent.Result) *agent.Result {
 	return &total
 }
 
-// retroFailed is the result of a failed retro, with its comment: the failure, then the footer and the
-// usage record of what the run used when a is set and res is not nil (FR-10, FR-11). It is never
+// retroFailed is the result of a failed retro, with its comment: the failure, aside, then the footer and
+// the usage record of what the run used when a is set and res is not nil (FR-10, FR-11). It is never
 // deferred: the record has no reset time (AC-16).
-func (s *Service) retroFailed(ctx context.Context, digest int64, a *agent.Agent, g *resumeGate, res *agent.Result, err error, dryRun bool) RetroResult {
+func (s *Service) retroFailed(ctx context.Context, digest int64, a *agent.Agent, g *resumeGate, res *agent.Result, aside retroAside, err error, dryRun bool) RetroResult {
 	name := RetroAgent
 	if a != nil {
 		name = a.Name
 	}
 	s.Log.Error("retro failed", "issue", digest, "agent", name, "error", err)
 	out := RetroResult{Action: RetroFailed, Err: err}
-	out.Comment = "🔁 **Weekly retro**: it failed, and opened nothing: " + oneLine(err.Error())
+	text, closing := "it failed, and opened nothing: "+oneLine(err.Error()), ""
 	if s.RunURL != "" {
-		out.Comment += fmt.Sprintf(" [Run log](%s).", s.RunURL)
+		text += fmt.Sprintf(" [Run log](%s).", s.RunURL)
 	}
 	if a != nil && res != nil {
 		out.Report = strings.TrimSpace(res.Text)
-		out.Comment += "\n\n" + s.closing(s.retroUsage(digest).failedWith(g, err), *a, *res, usage.Failed)
+		closing = s.closing(s.retroUsage(digest).failedWith(g, err), *a, *res, usage.Failed)
 	}
+	out.Comment = aside.comment(text, closing)
 	return s.retroComment(ctx, digest, out, dryRun)
 }
 
@@ -307,12 +327,15 @@ type retroReport struct {
 	reason      string
 	title, body string
 	dropped     []string
+	// suggestions are the report's `SUGGESTION:` blocks, accepted or not (RetroSources.judge).
+	suggestions []retroSuggestion
 }
 
-// The decisive lines of a retro report (FR-5).
+// The decisive lines of a retro report (FR-5), and the line that starts a suggestion for a source (#840).
 const (
-	retroNonePrefix  = "RETRO: none"
-	retroIssuePrefix = "ISSUE:"
+	retroNonePrefix       = "RETRO: none"
+	retroIssuePrefix      = "ISSUE:"
+	retroSuggestionPrefix = "SUGGESTION:"
 )
 
 // parseRetroReport reads a retro reply whose `PROBLEM:` lines are taken out, with the line-start rules
@@ -320,11 +343,24 @@ const (
 // `ISSUE:` line decides (FR-5, A-5). An `ISSUE:` block runs to the next `ISSUE:` line (FR-9). It returns
 // the problems that make the reply unreadable (EC-5): no decisive line, an empty title or an empty body.
 // A reply that asks a question has no decisive line.
+//
+// A `SUGGESTION:` line, before or after the decisive one, starts a block of its own (TD-5 of #840): it
+// runs to the next `SUGGESTION:` or `ISSUE:` line, or to the `RETRO: none` line that decides, and is never
+// part of an issue's body.
 func parseRetroReport(text string) (retroReport, []string) {
 	var rep retroReport
-	var body strings.Builder
-	var fence string
-	decided, first := false, false
+	var body, more strings.Builder
+	var fence, head string
+	var into *strings.Builder // where the lines go: the first issue's body, a suggestion, or nowhere
+	decided := false
+	// next ends the block being read, and sends the lines that follow to b.
+	next := func(b *strings.Builder) {
+		if into == &more {
+			rep.suggestions = append(rep.suggestions, newSuggestion(head, more.String()))
+			more.Reset()
+		}
+		into = b
+	}
 	for _, line := range strings.SplitAfter(text, "\n") {
 		if fence != "" || openingFence(line) != "" {
 			if fence == "" {
@@ -332,29 +368,43 @@ func parseRetroReport(text string) (retroReport, []string) {
 			} else if closesFence(line, fence) {
 				fence = ""
 			}
-			if first {
-				body.WriteString(line)
+			if into != nil {
+				into.WriteString(line)
 			}
 			continue
 		}
 		if !decided {
 			if after, ok := strings.CutPrefix(line, retroNonePrefix); ok {
-				rep.none, rep.reason = true, noneReason(after)
-				return rep, nil
+				next(nil)
+				decided, rep.none, rep.reason = true, true, noneReason(after)
+				continue
 			}
 		}
+		if after, ok := strings.CutPrefix(line, retroSuggestionPrefix); ok {
+			next(&more)
+			head = after
+			continue
+		}
 		if after, ok := strings.CutPrefix(line, retroIssuePrefix); ok {
-			if !decided {
-				decided, first, rep.title = true, true, strings.TrimSpace(after)
-			} else {
-				first = false
+			switch {
+			case !decided:
+				next(&body)
+				decided, rep.title = true, strings.TrimSpace(after)
+			case rep.none: // it is ignored, as all that is no suggestion after `RETRO: none`
+				next(nil)
+			default:
+				next(nil)
 				rep.dropped = append(rep.dropped, strings.TrimSpace(after))
 			}
 			continue
 		}
-		if first {
-			body.WriteString(line)
+		if into != nil {
+			into.WriteString(line)
 		}
+	}
+	next(nil)
+	if rep.none {
+		return rep, nil
 	}
 	if !decided {
 		return rep, []string{"Your reply has no `RETRO: none — <reason>` or `ISSUE: <title>` line at the start of a line, outside a code block."}
@@ -372,12 +422,16 @@ func parseRetroReport(text string) (retroReport, []string) {
 
 // noneReason is the reason after `RETRO: none`, without its dash; an empty one is accepted.
 func noneReason(after string) string {
-	r := strings.TrimSpace(after)
-	r = strings.TrimSpace(strings.TrimLeft(r, "—–-:"))
+	r := afterDash(after)
 	if r == "" {
 		return "No reason given."
 	}
 	return oneLine(r)
+}
+
+// afterDash is text without the dash or colon that starts it.
+func afterDash(text string) string {
+	return strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(text), "—–-:"))
 }
 
 // The parts of the retro's task, as the cut note names them.
@@ -404,18 +458,7 @@ func retroTask(in RetroInput, digest int64) task {
 	}
 	var runs []string
 	for _, r := range in.Runs {
-		kind := "failed"
-		if r.Deferred {
-			kind = "deferred"
-		}
-		line := fmt.Sprintf("- #%d · `%s` · %s", r.Ticket, r.Agent, kind)
-		if r.Cause != "" {
-			line += " · cause `" + r.Cause + "`"
-		}
-		if r.FirstLine != "" {
-			line += " · " + r.FirstLine
-		}
-		runs = append(runs, line+" · "+r.Link)
+		runs = append(runs, runLine(r, "", ""))
 	}
 	var causes []string
 	for _, c := range in.Causes {
@@ -455,7 +498,24 @@ func retroTask(in RetroInput, digest int64) task {
 	} else {
 		t = t.and(clipped(retroOverviewPart, rankDesign, "\n## Overview of docs/plans/harness-improvements.md\n\n", overview, noLimit, "\n"))
 	}
-	return t.and(clipped(retroDigestPart, rankDescription, "\n## The digest\n\n", in.Digest, noLimit, "\n"))
+	return t.and(clipped(retroDigestPart, rankDescription, "\n## The digest\n\n", in.Digest, noLimit, "\n")).and(sourceParts(in.Sources)...)
+}
+
+// runLine is a failed or deferred run in the task, its ticket written repo#n, with more after its cause.
+func runLine(r RetroRun, repo, more string) string {
+	kind := "failed"
+	if r.Deferred {
+		kind = "deferred"
+	}
+	line := fmt.Sprintf("- %s#%d · `%s` · %s", repo, r.Ticket, r.Agent, kind)
+	if r.Cause != "" {
+		line += " · cause `" + r.Cause + "`"
+	}
+	line += more
+	if r.FirstLine != "" {
+		line += " · " + r.FirstLine
+	}
+	return line + " · " + r.Link
 }
 
 // listSection is a part of the retro's task that lists entries, newest kept when it is cut; an empty
