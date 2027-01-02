@@ -127,6 +127,10 @@ type Record struct {
 	MemoryLimitBytes *int64   `json:"memory_limit_bytes,omitempty"`
 	MemoryScope      string   `json:"memory_scope,omitempty"`
 	MemoryPressureS  *float64 `json:"memory_pressure_s,omitempty"`
+	// UnstableChecks are the commands of the project checks that failed, then passed on the same files, in
+	// the run, each once; only on the run's own record, whatever its outcome, and absent from a run without
+	// any and from a record written before the field existed.
+	UnstableChecks []string `json:"unstable_checks,omitempty"`
 }
 
 // segmentID reads the run id of a resumed segment: "<run>-r<n>", n from 1.

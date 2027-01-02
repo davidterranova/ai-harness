@@ -351,7 +351,7 @@ func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *
 	}
 	defer cleanup()
 	svc := *o.Service
-	svc.T, svc.Dir = NewView(o.Forge, orig.Cutoff), sc.Dir
+	svc.T, svc.Dir, svc.Log = NewView(o.Forge, orig.Cutoff), sc.Dir, o.Log
 	if o.Service.States != nil {
 		states := *o.Service.States
 		states.Work = sc.Repo
@@ -377,9 +377,7 @@ func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *
 	}
 	line.Candidate.Model, line.Candidate.Effort = req.Agent.Model, req.Agent.Effort
 	res, runErr := o.Runner.Run(ctx, req)
-	if h := res.StopHook; h != nil {
-		o.Log.Info("stop hook", "issue", orig.Ticket, "agent", name, "blocks", h.Blocks, "reasons", h.Reasons)
-	}
+	svc.ReadStopHook(orig.Ticket, name, res.StopHook)
 	res.Text, _ = dispatch.ExtractProblems(res.Text) // as the engine does, so problem lines never change a score (FR-12)
 	line.Candidate.Turns = res.Turns
 	if res.CostUSD > 0 || res.Turns > 0 {
@@ -400,7 +398,9 @@ func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *
 	}
 	at := Attempt{Result: res, Err: runErr, Scratch: sc}
 	if svc.States != nil {
-		at.Checks = svc.RunChecks // in the scratch checkout, through the engine's check runner (NFR-1)
+		at.Checks = func(ctx context.Context) (failed, output string, err error) {
+			return svc.RunChecks(ctx, orig.Ticket, name) // in the scratch checkout, through the engine's check runner (NFR-1)
+		}
 	}
 	sc2 := o.Scorer.Score(ctx, orig, at)
 	line.Score = &sc2

@@ -32,6 +32,8 @@ type runUsage struct {
 	segBudgets []*float64
 	// memory are the memory figures of the whole run, for its own record; zero when it was not measured.
 	memory memwatch.Figures
+	// unstable are the commands of the run's unstable checks, for its own record.
+	unstable []string
 }
 
 // segmentBudget is the budget of the record of resumed segment i (from 0).
@@ -42,13 +44,14 @@ func (u runUsage) segmentBudget(i int) *float64 {
 	return u.budget
 }
 
-// measuredBy returns u with the memory figures of the run of gate g.
+// measuredBy returns u with the memory figures and the unstable checks of the run of gate g.
 func (u runUsage) measuredBy(g *resumeGate) runUsage {
 	u.memory = g.figures()
+	u.unstable = g.checkNotes().unstableCommands()
 	return u
 }
 
-// failedWith returns u with the cause and the memory figures of the run of gate g, which failed with err.
+// failedWith returns u with the cause and what measuredBy reads of the run of gate g, which failed with err.
 func (u runUsage) failedWith(g *resumeGate, err error) runUsage {
 	u = u.measuredBy(g)
 	u.cause = g.causeOf(err)
@@ -106,6 +109,7 @@ func (s *Service) records(u runUsage, a agent.Agent, r agent.Result, o usage.Out
 	}
 	out := []usage.Record{s.record(u, a, base, o)}
 	out[0].Problems = r.Problems // the run's own record only, on any outcome (FR-5)
+	out[0].UnstableChecks = u.unstable
 	recordMemory(&out[0], u.memory)
 	for i, seg := range r.Segments {
 		su := u

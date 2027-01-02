@@ -177,7 +177,7 @@ func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, comm
 		to, _ := r.w.EventTarget(*next, workflow.EventAutoApproved)
 		b.WriteString(s.advance(ctx, number, r.w, *next, to, moveKey{entry: r.entry, round: r.round}, nil))
 	}
-	return s.finishRun(ctx, number, r.claim.ID, r.foldRun(report, b.String(), "", fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)+r.settledRecord(ctx, pull)))
+	return r.finish(ctx, r.foldRun(report, b.String(), "", fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)+r.settledRecord(ctx, pull)))
 }
 
 // ReproduceTask is the prompt of a reproduction round, cut like the implementer's (ticketTask).

@@ -127,27 +127,28 @@ func TestTheCheckRetryKeepsTheMeasuredReserve(t *testing.T) {
 		left    time.Duration // when the first check step starts
 		session string
 		reserve time.Duration // what the retry leaves; 0 for a refused retry
-		refused string        // what the report says of the refusal
+		needs   string        // what a refused retry needs, and the time left
+		has     string
 	}{
-		{name: "AC-14: a partial step of 3 minutes, 11 minutes left", checks: two, runs: []checkRun{{3 * time.Minute, errCheck}}, left: 14 * time.Minute, session: sess1, reserve: 5 * time.Minute},
-		{name: "exactly 10 minutes left", checks: two, runs: []checkRun{{3 * time.Minute, errCheck}}, left: 13 * time.Minute, session: sess1, reserve: 5 * time.Minute},
-		{name: "9 minutes left", checks: two, runs: []checkRun{{3 * time.Minute, errCheck}}, left: 12 * time.Minute, session: sess1,
-			refused: "the check retry needs 10m0s before the job deadline, and 9m0s is left"},
-		{name: "9 minutes left, no session", checks: two, runs: []checkRun{{3 * time.Minute, errCheck}}, left: 12 * time.Minute,
-			refused: "the check retry needs 10m0s"},
-		{name: "AC-27: the first check fails after 1 second", checks: two, runs: []checkRun{{time.Second, errCheck}}, left: 30 * time.Minute, session: sess1, reserve: 5 * time.Minute},
-		{name: "a partial step longer than 5 minutes", checks: two, runs: []checkRun{{7 * time.Minute, errCheck}}, left: 30 * time.Minute, session: sess1, reserve: 7 * time.Minute},
-		{name: "the only check fails after 1 second", checks: []string{"a"}, runs: []checkRun{{time.Second, errCheck}}, left: 30 * time.Minute, session: sess1, reserve: 5 * time.Minute},
-		{name: "the last check fails after 2 minutes, 9 minutes left", checks: two, runs: []checkRun{{time.Minute, nil}, {time.Minute, errCheck}}, left: 11 * time.Minute, session: sess1,
-			refused: "the check retry needs 10m0s before the job deadline, and 9m0s is left"},
-		{name: "the last check fails after 8 minutes", checks: two, runs: []checkRun{{4 * time.Minute, nil}, {4 * time.Minute, errCheck}}, left: 30 * time.Minute, session: sess1, reserve: 8 * time.Minute},
-		{name: "the last check did not run", checks: two, runs: []checkRun{{time.Minute, nil}, {time.Minute, errors.New("exit status 127")}}, left: 30 * time.Minute, session: sess1, reserve: 5 * time.Minute},
+		// #845 FR-9: the reserve is the step of 3 minutes, without its second run, and the longest check.
+		{name: "AC-14: a partial step of 3 minutes, 12 minutes left", checks: two, runs: twice(3*time.Minute, errCheck), left: 18 * time.Minute, session: sess1, reserve: 6 * time.Minute},
+		{name: "exactly 11 minutes left", checks: two, runs: twice(3*time.Minute, errCheck), left: 17 * time.Minute, session: sess1, reserve: 6 * time.Minute},
+		{name: "10 minutes left", checks: two, runs: twice(3*time.Minute, errCheck), left: 16 * time.Minute, session: sess1, needs: "11m0s", has: "10m0s"},
+		{name: "10 minutes left, no session", checks: two, runs: twice(3*time.Minute, errCheck), left: 16 * time.Minute, needs: "11m0s", has: "10m0s"},
+		{name: "AC-27: the first check fails after 1 second", checks: two, runs: twice(time.Second, errCheck), left: 30 * time.Minute, session: sess1, reserve: 5 * time.Minute},
+		{name: "#845 AC-28: a partial step of 2 minutes", checks: two, runs: twice(2*time.Minute, errCheck), left: 30 * time.Minute, session: sess1, reserve: 5 * time.Minute},
+		{name: "a partial step longer than 5 minutes", checks: two, runs: twice(7*time.Minute, errCheck), left: 40 * time.Minute, session: sess1, reserve: 14 * time.Minute},
+		{name: "the only check fails after 1 second", checks: []string{"a"}, runs: twice(time.Second, errCheck), left: 30 * time.Minute, session: sess1, reserve: 5 * time.Minute},
+		{name: "the last check fails after 2 minutes, 9 minutes left", checks: two, runs: append([]checkRun{{time.Minute, nil}}, twice(time.Minute, errCheck)...), left: 12 * time.Minute, session: sess1, needs: "10m0s", has: "9m0s"},
+		{name: "the last check fails after 8 minutes", checks: two, runs: append([]checkRun{{4 * time.Minute, nil}}, twice(4*time.Minute, errCheck)...), left: 40 * time.Minute, session: sess1, reserve: 12 * time.Minute},
+		{name: "a second run longer than the first counts as the longest check", checks: two, runs: []checkRun{{4 * time.Minute, errCheck}, {6 * time.Minute, errCheck}}, left: 40 * time.Minute, session: sess1, reserve: 10 * time.Minute},
+		{name: "the last check did not run", checks: two, runs: append([]checkRun{{time.Minute, nil}}, twice(time.Minute, errors.New("exit status 127"))...), left: 30 * time.Minute, session: sess1, reserve: 5 * time.Minute},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newReserveEnv(t, tt.checks, tt.runs...)
 			report := e.run(t, ending(finished(implementerReport, tt.session, 3, 1), e.left(tt.left)), finished(implementerReport, tt.session, 3, 1))
-			if tt.refused == "" {
+			if tt.needs == "" {
 				if len(e.runner.reqs) != 2 || len(e.work.pushed) != 1 {
 					t.Fatalf("%d calls, pushed %v; want the retry and a push:\n%s", len(e.runner.reqs), e.work.pushed, report)
 				}
@@ -159,21 +160,21 @@ func TestTheCheckRetryKeepsTheMeasuredReserve(t *testing.T) {
 			if is, _ := e.mem.GetIssue(context.Background(), 4); len(e.runner.reqs) != 1 || !is.HasLabel("ai/failed") {
 				t.Fatalf("%d calls, labels %v; want no retry and a failed run", len(e.runner.reqs), is.Labels)
 			}
-			if !strings.Contains(report, "agent was stopped: the job's time ran out") || !strings.Contains(report, tt.refused) {
-				t.Errorf("report misses %q:\n%s", tt.refused, report)
-			}
+			mustContain(t, "report", report, "agent was stopped: the job's time ran out",
+				"the check retry needs "+tt.needs+" before the job deadline, and "+tt.has+" is left")
 			if rec := recordOf(t, report); rec.Cause != usage.CauseJobDeadline {
 				t.Errorf("cause = %q, want job_deadline", rec.Cause)
 			}
-			if want := `call="the check retry" left=9m0s needed=10m0s`; !strings.Contains(e.logs.String(), want) { // NFR-4
-				t.Errorf("the log misses %s:\n%s", want, e.logs)
-			}
+			mustContain(t, "log", e.logs.String(), `call="the check retry" left=`+tt.has+" needed="+tt.needs) // NFR-4
 		})
 	}
 }
 
-// #723 FR-15, FR-17: once a step has passed every check, the reserve is the longest step, with no floor
-// of 5 minutes, for every later call of the run.
+// twice are the runs of a check that fails after d, then fails again at its second run (#845).
+func twice(d time.Duration, err error) []checkRun { return []checkRun{{d, err}, {d, err}} }
+
+// #723 FR-15, FR-17, #845 FR-9: once a step has passed every check, the reserve is the longest step and the
+// longest single check, with no floor of 5 minutes, for every later call of the run.
 func TestAPassedCheckStepLiftsTheFloorOfTheReserve(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -181,8 +182,8 @@ func TestAPassedCheckStepLiftsTheFloorOfTheReserve(t *testing.T) {
 		calls   int
 		refused string // what the report says of the refusal
 	}{
-		{"7 minutes left", 9 * time.Minute, 2, ""},
-		{"6 minutes left", 8 * time.Minute, 1, callReport + " needs 7m0s before the job deadline, and 6m0s is left"},
+		{"8 minutes left", 10 * time.Minute, 2, ""},
+		{"7 minutes left", 9 * time.Minute, 1, callReport + " needs 8m0s before the job deadline, and 7m0s is left"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -194,8 +195,8 @@ func TestAPassedCheckStepLiftsTheFloorOfTheReserve(t *testing.T) {
 			if tt.calls == 1 {
 				return
 			}
-			if got := e.before(t, 1); got != 2*time.Minute {
-				t.Errorf("the retry ends %s before the job deadline, want 2m", got)
+			if got := e.before(t, 1); got != 3*time.Minute {
+				t.Errorf("the retry ends %s before the job deadline, want 3m", got)
 			}
 		})
 	}
@@ -203,7 +204,7 @@ func TestAPassedCheckStepLiftsTheFloorOfTheReserve(t *testing.T) {
 
 // #723 FR-17: when the resume of a check retry fails too late, its fresh run is refused.
 func TestARetryWithoutASessionIsRefusedForLackOfTime(t *testing.T) {
-	e := newReserveEnv(t, []string{"a", "b"}, checkRun{time.Minute, errCheck})
+	e := newReserveEnv(t, []string{"a", "b"}, twice(time.Minute, errCheck)...)
 	report := e.run(t, ending(finished(implementerReport, sess1, 3, 1), e.left(20*time.Minute)), ending(resumeFails("implementer", 0), e.left(9*time.Minute)))
 	if len(e.runner.reqs) != 2 || !strings.Contains(report, "the retry without a session needs 10m0s before the job deadline, and 9m0s is left") {
 		t.Errorf("%d calls, report:\n%s", len(e.runner.reqs), report)
@@ -303,7 +304,7 @@ func TestACoverageRequestThatDoesNotFitDeliversTheReport(t *testing.T) {
 
 // #723 AC-24, EC-14: without a job deadline there is no reserve and no refusal.
 func TestWithoutAJobDeadlineNothingIsRefused(t *testing.T) {
-	e := newReserveEnv(t, []string{"a", "b"}, checkRun{3 * time.Hour, errCheck})
+	e := newReserveEnv(t, []string{"a", "b"}, twice(3*time.Hour, errCheck)...)
 	e.svc.Deadline = time.Time{}
 	e.run(t, finished(implementerReport, sess1, 3, 1), finished(implementerReport, sess1, 3, 1))
 	if len(e.runner.reqs) != 2 || !e.runner.ends[0].IsZero() || !e.runner.ends[1].IsZero() {
@@ -373,14 +374,15 @@ func TestTheReproducersRetryFollowsTheRule(t *testing.T) {
 	passing := "COMMIT: test: x (#9)\n\nx\nTEST: go test ./counter"
 	for name, tt := range map[string]struct {
 		text  string
-		left  time.Duration // when the first call ends; the command then takes 2 minutes
+		left  time.Duration // when the first call ends; the command then takes 2 minutes, or end when longer
 		calls int
-		end   time.Duration
+		end   time.Duration // what the retry leaves before the job deadline
 		want  string
 	}{
 		"a measured command":       {passing, 9 * time.Minute, 2, 2 * time.Minute, ""},
 		"a measured command, late": {passing, 7 * time.Minute, 1, 0, callTest + " needs 7m0s before the job deadline, and 5m0s is left"},
-		"no TEST: line":            {"COMMIT: test: x (#9)\n\nx", 9 * time.Minute, 1, 0, callTestLine + " needs 10m0s before the job deadline, and 9m0s is left"},
+		"#845 AC-30: a command of 6 minutes, with no time for a second run": {passing, 20 * time.Minute, 2, 6 * time.Minute, ""},
+		"no TEST: line": {"COMMIT: test: x (#9)\n\nx", 9 * time.Minute, 1, 0, callTestLine + " needs 10m0s before the job deadline, and 9m0s is left"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			runner := &endRunner{}
@@ -388,7 +390,7 @@ func TestTheReproducersRetryFollowsTheRule(t *testing.T) {
 			clock := withJobDeadline(svc)
 			inner := svc.States.Checks
 			svc.States.Checks = func(ctx context.Context, dir, c string) (string, error) {
-				clock.t = clock.t.Add(2 * time.Minute)
+				clock.t = clock.t.Add(max(tt.end, 2*time.Minute))
 				return inner(ctx, dir, c)
 			}
 			runner.steps = []runStep{

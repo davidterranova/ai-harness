@@ -68,10 +68,13 @@ func WriteCommandStop(dir string, s CommandStop) error {
 	return nil
 }
 
-// writeWhole writes v to the new file path, which gets its name once it is whole: what the runner and a
-// shell prefix leave for each other is never read in part.
+// wholeSuffix ends the name of a file that writeWhole has not finished.
+const wholeSuffix = ".tmp"
+
+// writeWhole writes v to the file path, which gets its name, in the place of an earlier file, once it is
+// whole: what the runner, a shell prefix and a Stop hook leave for each other is never read in part.
 func writeWhole(path string, v any) error {
-	tmp := path + ".tmp"
+	tmp := path + wholeSuffix
 	err := writeJSON(tmp, v)
 	if err == nil {
 		err = os.Rename(tmp, path)

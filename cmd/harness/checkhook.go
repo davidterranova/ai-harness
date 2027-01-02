@@ -7,10 +7,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 )
 
 // runCheckHook is `harness check-hook --config <file>`, the Stop hook the engine gives the implementer
@@ -54,7 +56,16 @@ func runCheckHook(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	if sb == nil {
 		return errors.New("check-hook: the hook configuration names no sandbox policy, so no check runs; the engine's check step decides")
 	}
-	d, err := dispatch.CheckHook(ctx, cfg, input, newCheckRunner(sb), time.Now)
+	// The comparison of the files before a second run (#847) writes a copy of the index to TMPDIR, which the
+	// CLI sets to the call's own directory: the agent can write there from its sandbox, and git runs outside
+	// it. So it goes to the engine's run directory, which the sandbox hides, as the checks' own do.
+	restore, err := setTempDir(sb.RunDir)
+	if err != nil {
+		return fmt.Errorf("check-hook: %w", err)
+	}
+	defer restore()
+	// The checkout's directory only: no credentials.
+	d, err := dispatch.CheckHook(ctx, cfg, input, newCheckRunner(sb), gitops.Repo{Dir: cfg.Dir}.WorkTree, time.Now)
 	if err != nil {
 		return fmt.Errorf("check-hook: %w", err)
 	}
@@ -65,4 +76,19 @@ func runCheckHook(ctx context.Context, args []string, stdin io.Reader, stdout, s
 		Decision string `json:"decision"`
 		Reason   string `json:"reason"`
 	}{"block", d.Reason})
+}
+
+// setTempDir makes dir the temporary directory of this process, until restore.
+func setTempDir(dir string) (restore func(), err error) {
+	before, was := os.LookupEnv("TMPDIR")
+	if err := os.Setenv("TMPDIR", dir); err != nil {
+		return nil, fmt.Errorf("set the temporary directory: %w", err)
+	}
+	return func() {
+		if was {
+			_ = os.Setenv("TMPDIR", before)
+			return
+		}
+		_ = os.Unsetenv("TMPDIR")
+	}, nil
 }

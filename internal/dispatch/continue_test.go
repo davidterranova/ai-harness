@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,7 +88,7 @@ func TestARetryDeliversUnfinishedWork(t *testing.T) {
 // #725 FR-10: the checks decide: a complete branch whose checks fail is sent back, then not delivered.
 func TestAnUnchangedBranchIsNotDeliveredWhileACheckFails(t *testing.T) {
 	pass := checkRun{0, nil}
-	e := newReserveEnv(t, []string{"a"}, pass, checkRun{0, errCheck}, checkRun{0, errCheck})
+	e := newReserveEnv(t, []string{"a"}, slices.Concat([]checkRun{pass}, twice(0, errCheck), twice(0, errCheck))...)
 	e.run(t, timedOut(nil))
 	report := e.retry(t, nil, finished(wholeReport, sess1, 3, 1), finished(wholeReport, sess1, 3, 1))
 	failedInProgress(t, e.mem)
@@ -292,7 +293,7 @@ func TestARefusedSettlementDoesNotFailTheDelivery(t *testing.T) {
 
 // #725 AC-30, FR-21: the task of the run that continues.
 func TestTheTaskNamesTheUnfinishedWork(t *testing.T) {
-	e := newReserveEnv(t, []string{"a", "b"}, checkRun{0, errCheck})
+	e := newReserveEnv(t, []string{"a", "b"}, checkRun{0, errCheck}, checkRun{}, checkRun{0, errCheck})
 	e.run(t, timedOut(nil))
 	e.retry(t, nil, finished(wholeReport, sess1, 3, 1))
 	task := e.runner.reqs[1].Task

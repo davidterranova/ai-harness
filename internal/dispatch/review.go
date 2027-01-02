@@ -362,16 +362,16 @@ func (r *stateRun) review(ctx context.Context) error {
 		s.setAgentLabel(ctx, number, "")
 		next = "Changes requested: the ticket goes back to **" + back.Column + "** and the implementer addresses the review on the same branch."
 	}
-	summary := fmt.Sprintf("🔎 **The `%s` agent reviewed %s.**\n\n%s\n\n%s\n\n%s", r.agent.Name, pr.URL, next, r.closing(usage.OK), r.tag)
+	summary := r.ending(fmt.Sprintf("🔎 **The `%s` agent reviewed %s.**\n\n%s", r.agent.Name, pr.URL, next), "", r.closing(usage.OK))
 	if stopMarker != "" {
 		// The block of the ticket and of its pull requests reads the stop from the run comment, so the
 		// comment holds the marker before finishRun builds them.
-		summary += "\n" + stopMarker
-		if err := s.T.EditComment(ctx, r.claim.ID, summary); err != nil {
+		summary.Tail += "\n" + stopMarker
+		if err := s.T.EditComment(ctx, r.claim.ID, summary.with(r.gate.checkNotes(), maxCommentBody)); err != nil {
 			return fmt.Errorf("record the stop at the review round cap on #%d: %w", number, err)
 		}
 	}
-	return s.finishRun(ctx, number, r.claim.ID, summary)
+	return r.finish(ctx, summary)
 }
 
 // reviewInputs is what a review round is built from: its task, its number and cap, and whether the
@@ -477,28 +477,42 @@ func (r *stateRun) openFixPart(ctx context.Context, pr forge.PullRequest, entry 
 }
 
 // checkReport runs every project check on the checked-out branch and reports each result, so the
-// reviewer judges from evidence instead of the implementer's word, and does not run them again.
-// A check the job deadline stopped ends the run with a *jobDeadlineError.
+// reviewer judges from evidence instead of the implementer's word, and does not run them again. A failed
+// check runs a second time only when that leaves ResumeReserve for the reviewer (#845, FR-13). A check the
+// job deadline stopped at its first run ends the run with a *jobDeadlineError.
 func (r *stateRun) checkReport(ctx context.Context) (string, error) {
-	checks := r.s.States.Project.Checks
-	if len(checks) == 0 {
+	if len(r.s.States.Project.Checks) == 0 {
 		return "The repository defines no checks.", nil
+	}
+	p := r.checkPass()
+	p.all, p.margin = true, ResumeReserve
+	outcomes, _, err := r.s.runPass(ctx, p)
+	if err != nil {
+		return "", err
 	}
 	var b strings.Builder
 	b.WriteString("The engine ran the repository's checks on this branch:\n\n")
-	for _, c := range checks {
-		out, err := r.s.runCheck(ctx, r.resumeGate(), c)
-		var jd *jobDeadlineError
-		if errors.As(err, &jd) {
-			return "", err
-		}
-		if err != nil {
-			fmt.Fprintf(&b, "- `%s`: **failed** (%v)\n\n```\n%s\n```\n", c, err, tail(out, 3000))
-			continue
-		}
-		fmt.Fprintf(&b, "- `%s`: passed\n", c)
+	for _, o := range outcomes {
+		b.WriteString(reportCheck(o))
 	}
 	return b.String(), nil
+}
+
+// reportCheck is the entry of one check in the reviewer's task, with the output of its failure (TD-13 of #842).
+func reportCheck(o checkOutcome) string {
+	if o.err == nil {
+		return fmt.Sprintf("- `%s`: passed\n", o.Command)
+	}
+	result := "**failed**"
+	switch {
+	case o.Unstable:
+		result = "**passed, unstable**. It failed, then passed when the engine ran it again on the same files: this is no blocking finding by itself. Its failure"
+	case o.Unconfirmed != "":
+		result = fmt.Sprintf("**failed, not confirmed**: %s. Its failure", nextactions.UnconfirmedReason(o.Unconfirmed))
+	}
+	out := tail(o.out, 3000)
+	fence := codeFence(out)
+	return fmt.Sprintf("- `%s`: %s (%v)\n\n%s\n%s\n%s\n", o.Command, result, o.err, fence, out, fence)
 }
 
 // approveHeading starts the review of an approval, and approveAutoHeading the one of a part that the engine
