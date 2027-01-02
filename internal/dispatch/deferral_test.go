@@ -165,14 +165,7 @@ func TestAStateRunStoppedByTheUsageLimitIsDeferred(t *testing.T) {
 // AC-42, EC-16: a check-fix loop whose second attempt stops on the limit records what both spent.
 func TestADeferredRunRecordsTheSpendOfEveryAttempt(t *testing.T) {
 	e := newDeferEnv(t)
-	failed := false
-	e.base.States.Checks = func(context.Context, string, string) (string, error) {
-		if failed {
-			return "ok", nil
-		}
-		failed = true
-		return "FAIL", errors.New("exit 1")
-	}
+	e.base.States.Checks = checksFailing(1)
 	runner := &limitRunner{steps: []limitStep{
 		{res: agent.Result{Text: "COMMIT: build: add a Makefile (#4)\n\nDone.", Turns: 4, CostUSD: 1.25}},
 		{res: agent.Result{Turns: 2, CostUSD: 0.5}, err: &agent.UsageLimitError{Agent: "implementer", ResetAt: at(16, 50)}},
@@ -281,14 +274,7 @@ func TestTheGateReadsNothingMoreWithoutADeferredTicket(t *testing.T) {
 					e.deferUntil(4, at(16, 50))
 					e.clock.now = at(16, 51)
 				}
-				failed := false
-				e.base.States.Checks = func(context.Context, string, string) (string, error) {
-					if failed {
-						return "ok", nil
-					}
-					failed = true
-					return "FAIL", errors.New("exit 1")
-				}
+				e.base.States.Checks = checksFailing(1)
 				runner := &limitRunner{steps: []limitStep{{res: agent.Result{Text: "COMMIT: build: add a Makefile (#4)\n\nDone."}}}}
 				counting := &countingForge{Memory: e.mem, reads: map[int64]int{}}
 				svc := e.job(runner)

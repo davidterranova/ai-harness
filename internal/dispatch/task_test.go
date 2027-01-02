@@ -271,10 +271,10 @@ func TestAnImplementerRoundCutToFitKeepsItsFixedParts(t *testing.T) {
 		{Text: "COMMIT: build: add the table (#4)\n\nFixes the check."},
 	}}
 	work := &fakeWork{}
-	failed := false
+	runs := 0
 	checks := func(context.Context, string, string) (string, error) {
-		if !failed { // the round's first attempt fails its check, so the next attempt is told of its CI change
-			failed = true
+		runs++
+		if runs <= 2 { // the round's first attempt fails its check, so the next attempt is told of its CI change
 			return "lint failed", errors.New("exit status 1")
 		}
 		return "ok", nil

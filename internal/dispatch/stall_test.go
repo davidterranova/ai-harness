@@ -39,7 +39,7 @@ func TestAStalledImplementersWorkIsKeptWithNoCheck(t *testing.T) {
 		}, 0},
 		"after a check step": {func(e *reserveEnv) []runStep {
 			return []runStep{first(e), stalled("implementer", "go test ./... # Closes #7", e.left(20*time.Minute))}
-		}, 2},
+		}, 3},
 		"the job deadline has passed": {func(e *reserveEnv) []runStep {
 			e.left(30 * time.Minute)() // the job's time is the call's limit
 			return []runStep{stalled("implementer", "go test ./... # Closes #7", e.left(-time.Minute))}

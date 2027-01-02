@@ -172,12 +172,7 @@ What stopped it: %s
 		b.WriteString("The project checks on that work:\n\n")
 	}
 	for _, c := range u.Checks {
-		result := "not completed"
-		switch c.Result {
-		case nextactions.CheckPassed, nextactions.CheckFailed:
-			result = c.Result
-		}
-		fmt.Fprintf(&b, "- `%s`: %s\n", oneLine(c.Command), result)
+		fmt.Fprintf(&b, "- `%s`: %s\n", oneLine(c.Command), c.Text())
 	}
 	b.WriteString("\nThe description of the pull request covers the unfinished work only. It is now:\n\n")
 	tail := fmt.Sprintf(`

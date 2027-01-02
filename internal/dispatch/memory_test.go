@@ -140,7 +140,7 @@ func TestTheMemoryOfAFailedRun(t *testing.T) {
 		return p
 	}
 	timeout := func(e *reserveEnv) []runStep { return []runStep{timedOut(e.left(20 * time.Minute))} }
-	failing := []checkRun{{time.Minute, errCheck}, {time.Minute, errCheck}}
+	failing := append(twice(time.Minute, errCheck), twice(time.Minute, errCheck)...)
 	done := finished(implementerReport, sess1, 3, 1)
 	gap := stalledFor(20)
 	gap.running = append(gap.running, memwatch.Sample{}, memAt(75, 1690, 75*533_000))
@@ -172,12 +172,12 @@ func TestTheMemoryOfAFailedRun(t *testing.T) {
 			return []runStep{timedOut(e.left(5 * time.Minute))}
 		}, []memPlay{stalledFor(60)}, nil, usage.CauseMemory, 60, 1690, jobShort},
 		{"a failing check (AC-5)", failing, func(*reserveEnv) []runStep { return []runStep{done, done} },
-			nil, []memPlay{{}, stalledFor(60)}, usage.CauseMemory, 60, 1690, jobShort},
+			nil, []memPlay{{}, {}, {}, stalledFor(60)}, usage.CauseMemory, 60, 1690, jobShort},
 		{"a healthy failing check after a stalled one", failing, func(*reserveEnv) []runStep { return []runStep{done, done} },
-			nil, []memPlay{stalledFor(60), healthyFor(60)}, usage.CauseChecks, 60, 1690, ""},
-		{"a refused call (AC-5)", []checkRun{{3 * time.Minute, errCheck}}, func(e *reserveEnv) []runStep {
+			nil, []memPlay{{}, {}, stalledFor(60), healthyFor(60)}, usage.CauseChecks, 60, 1690, ""},
+		{"a refused call (AC-5)", twice(3*time.Minute, errCheck), func(e *reserveEnv) []runStep {
 			return []runStep{ending(done, e.left(10*time.Minute))}
-		}, nil, []memPlay{stalledFor(60)}, usage.CauseMemory, 60, 1690, jobShort},
+		}, nil, []memPlay{{}, stalledFor(60)}, usage.CauseMemory, 60, 1690, jobShort},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -241,11 +241,11 @@ func TestTheWorkOfARunShortOfMemoryIsKept(t *testing.T) {
 // The record adds up every call and check of the run (#816 AC-1), and a run that did its job has no cause
 // and no sentence (AC-9). The log has one warning with the figures (AC-19).
 func TestTheRecordAddsUpTheMemoryOfTheRun(t *testing.T) {
-	e := newReserveEnv(t, []string{"a"}, checkRun{time.Minute, errCheck})
+	e := newReserveEnv(t, []string{"a"}, twice(time.Minute, errCheck)...)
 	first := stalledFor(70)
 	kills := []uint64{2, 5}
 	first.running[0].OOMKills, first.running[7].OOMKills = &kills[0], &kills[1]
-	withMemory(e.svc, []memPlay{first, memFor(20, 1750, 50_000)}, []memPlay{memFor(30, 1600, 50_000), healthyFor(20)})
+	withMemory(e.svc, []memPlay{first, memFor(20, 1750, 50_000)}, []memPlay{memFor(30, 1600, 50_000), healthyFor(20), healthyFor(20)})
 	report := e.run(t, finished(implementerReport, sess1, 3, 1), finished("COMMIT: fix: x (#4)\n\nFixed.", sess1, 2, 1))
 	runs, err := usage.ReadAll(report)
 	if err != nil || len(runs) != 2 {

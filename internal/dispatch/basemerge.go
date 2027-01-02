@@ -391,9 +391,9 @@ func (r *stateRun) passesWithout(ctx context.Context, check string, before gitop
 	return failed == nil, known, nil
 }
 
-// fixTask is the task of the retry after the check failed, with what the comparison found (FR-8).
-func fixTask(check, output string, f *baseFinding) string {
-	t := FixTask(check, output)
+// fixTask is the task of the retry after the check o failed, with what the comparison found (FR-8).
+func fixTask(o checkOutcome, f *baseFinding) string {
+	t := fixTaskOf(o)
 	if f == nil {
 		return t
 	}
@@ -493,7 +493,11 @@ func (r *stateRun) saveWithoutMerges(ctx context.Context, cause error, refused *
 	var quiet *agent.StalledError
 	results := s.checksNotCompleted()
 	if !errors.As(cause, &quiet) { // after a stall no check runs (finalChecks)
-		results, _, _, _ = s.checkStep(ctx, nil, true) // an error is the deadline's: the rest is not completed
+		p := r.checkPass()
+		p.gate, p.all, p.late = nil, true, true // no gate: this pass measures no memory of the run
+		outcomes, _, _ := s.runPass(ctx, p)     // an error is the deadline's: the rest is not completed
+		r.resumeGate().noteChecks(outcomes)
+		results = resultsOf(outcomes)
 	}
 	note := fmt.Sprintf("%s The change was pushed without the merges of %s made before the checks. Grant the permission before `/ai retry`: the next run merges %s again at its start.", refused.sentence(), base, base)
 	if len(left) > 0 {

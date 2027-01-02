@@ -489,9 +489,8 @@ func (s *Service) runState(ctx context.Context, number int64, timed bool) (bool,
 			} else if s.setByPerson(labelPaused, fresh) {
 				next = "`ai/paused` was added by hand, and the harness removes it. Comment `/ai retry` to run the agent again."
 			}
-			body := fmt.Sprintf("⏹️ The `%s` agent was stopped (`ai/paused`): its work was discarded and nothing was pushed or posted. %s\n\n%s",
-				a.Name, next, r.closing(usage.OK))
-			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
+			body := fmt.Sprintf("⏹️ The `%s` agent was stopped (`ai/paused`): its work was discarded and nothing was pushed or posted. %s", a.Name, next)
+			return true, r.finish(ctx, r.ending(body, "", r.closing(usage.OK)))
 		}
 		if saved != nil {
 			return true, r.failUnfinished(ctx, err, saved)
@@ -507,12 +506,7 @@ func (s *Service) runState(ctx context.Context, number int64, timed bool) (bool,
 			if detail := jobStopDetail(err); detail != "" {
 				body += "\n\n" + detail
 			}
-			body += r.baseReport(false)
-			if ci := r.ciStopped(); ci != "" {
-				body += "\n\n" + ci
-			}
-			body += "\n\n" + r.failedClosing(err)
-			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
+			return true, r.finish(ctx, r.ending(body+r.baseReport(false), r.ciStopped(), r.failedClosing(err)))
 		}
 		if lim, ok := agent.UsageLimit(err); ok {
 			return true, r.deferRun(ctx, lim)
@@ -527,9 +521,8 @@ func (s *Service) runState(ctx context.Context, number int64, timed bool) (bool,
 		if ci := r.ciStopped(); ci != "" {
 			next += "\n\n" + ci
 		}
-		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n%s\n\n%s",
-			a.Name, oneLine(err.Error()), next, r.failedClosing(err))
-		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
+		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s", a.Name, oneLine(err.Error()))
+		return true, r.finish(ctx, r.ending(body, next, r.failedClosing(err)))
 	}
 	return true, nil
 }
@@ -540,17 +533,15 @@ func (s *Service) runState(ctx context.Context, number int64, timed bool) (bool,
 // before its first attempt has not, records it with the reset time.
 func (r *stateRun) deferRun(ctx context.Context, lim *agent.UsageLimitError) error {
 	s, number := r.s, r.is.Number
-	body := s.deferralBody(r.agent.Name, lim)
-	if ci := r.ciStopped(); ci != "" {
-		body += "\n\n" + ci
-	}
+	closing := ""
 	if !lim.Gated || r.spent.Turns > 0 || r.spent.CostUSD > 0 {
-		body += "\n\n" + r.deferredClosing(lim.ResetAt)
+		closing = r.deferredClosing(lim.ResetAt)
 	}
-	body += "\n\n" + r.tag + "\n" + deferralMarker(lim, deferralState, 0)
+	e := r.ending(s.deferralBody(r.agent.Name, lim), r.ciStopped(), closing)
+	e.Tail += "\n" + deferralMarker(lim, deferralState, 0)
 	s.supersedeCommand(ctx, number)
 	s.deferTicket(ctx, number, lim)
-	return s.finishRun(ctx, number, r.claim.ID, body)
+	return r.finish(ctx, e)
 }
 
 // setByPerson reports whether the latest event that added the label was a person's: not the bot's,
@@ -924,11 +915,11 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 		if session, err = r.baseStep(ctx, session); err != nil {
 			return out, err
 		}
-		failed, output, err := r.runChecks(ctx)
+		failed, fails, err := r.runChecks(ctx)
 		if err != nil {
 			return out, err
 		}
-		if failed == "" {
+		if !fails {
 			if err := r.checkStopped(ctx); err != nil { // the checks take a while
 				return out, err
 			}
@@ -957,15 +948,15 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 			out.gap = missing
 			return out, nil
 		}
-		out.lastFailed = failed
-		finding, err := r.compare(ctx, failed)
+		out.lastFailed = failed.Command
+		finding, err := r.compare(ctx, failed.Command)
 		if err != nil {
 			return out, err
 		}
 		if attempt == MaxAttempts {
-			return out, newChecksError(failed, attempt, output, finding)
+			return out, stillFails(failed, attempt, finding)
 		}
-		t = fixedTask(followUpPart, fixTask(failed, output, finding))
+		t = fixedTask(followUpPart, fixTask(failed, finding))
 		next = callCheck
 	}
 }
@@ -1389,52 +1380,39 @@ func addResult(dst *agent.Result, res agent.Result) {
 }
 
 // runChecks runs the project's checks, a check step of the run whose time it measures (FR-15), and
-// returns the first that fails. A check the job deadline stopped is no failing check: it returns the
-// *jobDeadlineError, and the run ends. Only a step where every check passed is a whole one: any failed
-// check, the last one included, may have stopped early and measures only a part.
-func (r *stateRun) runChecks(ctx context.Context) (failed, output string, err error) {
-	start := r.s.now()
-	results, failed, output, err := r.s.checkStep(ctx, r.resumeGate(), false)
-	r.work.checked(results, len(r.resumeGate().calls))
-	if err == nil {
-		r.resumeGate().measured(r.s.now().Sub(start), failed == "")
+// returns the first that fails, as checkRule settled it; fails is false when none does. A check the job
+// deadline stopped at its first run is no failing check: it returns the *jobDeadlineError, and the run
+// ends. Only a step where every check passed, an unstable one included, is a whole one: any failed check,
+// the last one included, may have stopped early and measures only a part.
+func (r *stateRun) runChecks(ctx context.Context) (failed checkOutcome, fails bool, err error) {
+	g := r.resumeGate()
+	outcomes, times, err := r.s.runPass(ctx, r.checkPass())
+	r.work.checked(resultsOf(outcomes), len(g.calls))
+	if err != nil {
+		return checkOutcome{}, false, err
 	}
-	return failed, output, err
+	failed, fails = firstFailed(outcomes)
+	g.measured(times.step, !fails)
+	g.longestCheck = max(g.longestCheck, times.longest)
+	return failed, fails, nil
+}
+
+// checkPass is a pass over the project's checks for the run, which stops at the first that fails.
+func (r *stateRun) checkPass() checkPass {
+	return checkPass{issue: r.is.Number, agent: r.agent.Name, gate: r.resumeGate()}
 }
 
 // RunChecks runs the project's checks in Dir, in their order, and returns the first that fails with
 // its output, "" when every one passes: what a run of the implementer does after the agent, and what
-// `harness eval` scores a replayed change by. A check the job deadline stopped is no failing check:
-// it returns the *jobDeadlineError.
-func (s *Service) RunChecks(ctx context.Context) (failed, output string, err error) {
-	_, failed, output, err = s.checkStep(ctx, nil, false)
-	return failed, output, err
-}
-
-// checkStep is RunChecks with the result of each check, in the project's order; with all set, it goes on
-// past a failing check. A check the job deadline cut, and one that never ran, is not completed. The
-// memory counts for the run of gate g (runCheck).
-func (s *Service) checkStep(ctx context.Context, g *resumeGate, all bool) (results []nextactions.CheckResult, failed, output string, err error) {
-	results = s.checksNotCompleted()
-	for i, r := range results {
-		out, err := s.runCheck(ctx, g, r.Command)
-		var jd *jobDeadlineError
-		if errors.As(err, &jd) {
-			return results, "", "", err
-		}
-		if err == nil {
-			results[i].Result = nextactions.CheckPassed
-			continue
-		}
-		results[i].Result = nextactions.CheckFailed
-		if failed == "" {
-			failed, output = r.Command, out+"\n"+err.Error()
-		}
-		if !all {
-			break
-		}
+// `harness eval` scores a replayed change by. issue and agentName are what the log names. A check the job
+// deadline stopped is no failing check: it returns the *jobDeadlineError.
+func (s *Service) RunChecks(ctx context.Context, issue int64, agentName string) (failed, output string, err error) {
+	outcomes, _, err := s.runPass(ctx, checkPass{issue: issue, agent: agentName})
+	if err != nil {
+		return "", "", err
 	}
-	return results, failed, output, nil
+	first, _ := firstFailed(outcomes)
+	return first.Command, first.failure(), nil
 }
 
 // checksNotCompleted are the project's checks, in its order, each as not completed.
@@ -1454,10 +1432,6 @@ func (r *stateRun) ask(ctx context.Context, q agentQuestion) error {
 		return err
 	}
 	s.setAgentLabel(ctx, r.is.Number, labelNeedsInput)
-	ci := r.ciStopped()
-	if ci != "" {
-		ci += "\n"
-	}
 	if r.agent.CanUX {
 		q = r.questionMockups(ctx, q)
 	}
@@ -1470,9 +1444,14 @@ func (r *stateRun) ask(ctx context.Context, q agentQuestion) error {
 	if offersOK(r.agent) {
 		reply += "\n" + okLine
 	}
-	body := fmt.Sprintf("❓ **The `%s` agent needs an answer before it can continue.**\n\n%s\n\n%s%s\n\n%s%s\n\n%s\n%s",
-		r.agent.Name, question, reply, r.baseReport(false), ci, r.closing(usage.OK), r.tag, questionMarker)
-	return s.finishRun(ctx, r.is.Number, r.claim.ID, body)
+	reply += r.baseReport(false)
+	if ci := r.ciStopped(); ci != "" {
+		reply += "\n\n" + strings.TrimRight(ci, "\n")
+	}
+	e := r.ending(question, reply, r.closing(usage.OK))
+	e.Lead = fmt.Sprintf("❓ **The `%s` agent needs an answer before it can continue.**\n\n", r.agent.Name)
+	e.Tail += "\n" + questionMarker
+	return r.finish(ctx, e)
 }
 
 // deliver commits and pushes the change. report is the report that describes the whole change; fix,
@@ -1515,10 +1494,16 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	var notes []string
 	if errors.Is(err, forge.ErrNotFound) {
 		var note string
-		pr, note, err = s.createPull(ctx, number, forge.PullRequest{
-			Head: branch, Base: base, Title: subject,
-			Body: s.withNext(ctx, number, fmt.Sprintf("Closes #%d\n\n%s\n\n%s---\nOpened by the `%s` agent ([run](%s)). It is reviewed before it is merged.", number, summary, handoff, r.agent.Name, s.RunURL)),
-		})
+		pr = forge.PullRequest{Head: branch, Base: base, Title: subject}
+		// The section on the unstable checks goes before the handoff, so that no output reads as its patch.
+		pr.Body, err = r.newDescription(ctx, pr, runEnding{reportView: reportView{
+			Lead: fmt.Sprintf("Closes #%d\n\n", number),
+			Full: summary,
+			Tail: fmt.Sprintf("\n\n%s---\nOpened by the `%s` agent ([run](%s)). It is reviewed before it is merged.", handoff, r.agent.Name, s.RunURL),
+		}})
+		if err == nil {
+			pr, note, err = s.createPull(ctx, number, pr)
+		}
 		if note != "" {
 			notes = append(notes, note)
 		}
@@ -1581,6 +1566,9 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 			notes = append(notes, notReady)
 		}
 		notes = addNotes(notes, end.lines()...)
+		if note := r.nameUnstable(ctx, pr); note != "" {
+			notes = append(notes, note)
+		}
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "✅ **The `%s` agent opened %s** on `%s`.\n\n%s\n", r.agent.Name, pr.URL, branch, summary)
@@ -1600,7 +1588,7 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 		fmt.Fprintf(&b, "\nThe ticket moves to **%s**.\n", next.Column)
 	}
 	tail := fmt.Sprintf("\n%s\n\n%s", r.closing(usage.OK), r.tag) + r.headRecord(ctx, branch) + r.settledRecord(ctx, pr.Number)
-	return s.finishRun(ctx, number, r.claim.ID, r.foldRun(report, b.String(), "", tail))
+	return r.finish(ctx, r.foldRun(report, b.String(), "", tail))
 }
 
 // headRecord is the record of the commit the branch points to after the round's push (TD-1): "" when
@@ -1738,6 +1726,40 @@ func reportParts(report string) (subject, summary string, ok bool) {
 // FixTask is the prompt of a retry after a project check failed.
 func FixTask(check, output string) string {
 	return fmt.Sprintf("The project check `%s` failed on your change:\n\n```\n%s\n```\n\nFix the cause in the code (do not weaken or skip the check), then finish with the same report format as before.", check, tail(output, 4000))
+}
+
+// fixTaskOf is FixTask for the failed check o, and says when its failure was not confirmed (TD-3 of #842).
+func fixTaskOf(o checkOutcome) string {
+	return fixTaskFor(o, nextactions.UnconfirmedReason(o.Unconfirmed))
+}
+
+// fixTaskFor is fixTaskOf with why, in words, the failure was not confirmed, when it was not.
+func fixTaskFor(o checkOutcome, why string) string {
+	t := FixTask(o.Command, o.failure())
+	if o.Unconfirmed != "" {
+		t += fmt.Sprintf("\n\nThis failure was not confirmed by a second run: %s.", why)
+	}
+	return t
+}
+
+// stillFails ends a run whose check o still fails at its last attempt. f is what the comparison without the
+// merge of the base found, nil for nothing.
+func stillFails(o checkOutcome, attempts int, f *baseFinding) *checksError {
+	unsure := ""
+	if o.Unconfirmed != "" {
+		unsure = fmt.Sprintf(" (this failure was not confirmed: %s)", nextactions.UnconfirmedReason(o.Unconfirmed))
+	}
+	output, cut := lastRunes(strings.TrimSpace(o.failure()), checkOutputLimit)
+	if cut {
+		output = "…" + output
+	}
+	e := &checksError{stop: fmt.Sprintf("the check %s still fails after %d attempts%s", checkName(o.Command), attempts, unsure), finding: f}
+	e.msg = e.stop
+	if f != nil {
+		e.msg += ". " + f.sentence() + " Its output"
+	}
+	e.msg += ":\n\n" + quoteOutput(output)
+	return e
 }
 
 // quoteAll lists items as Markdown code. They are often file names, which an agent chooses: the engine's

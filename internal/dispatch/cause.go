@@ -2,7 +2,6 @@ package dispatch
 
 import (
 	"errors"
-	"fmt"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
@@ -18,18 +17,6 @@ type checksError struct {
 }
 
 func (e *checksError) Error() string { return e.msg }
-
-// newChecksError is the error of the check that still fails after attempts attempts, with its output and what
-// the comparison without the merge of the base found, if anything.
-func newChecksError(check string, attempts int, output string, f *baseFinding) *checksError {
-	e := &checksError{stop: fmt.Sprintf("the check `%s` still fails after %d attempts", check, attempts), finding: f}
-	e.msg = e.stop
-	if f != nil {
-		e.msg += ". " + f.sentence() + " Its output"
-	}
-	e.msg += fmt.Sprintf(":\n\n```\n%s\n```", tail(output, 3000))
-	return e
-}
 
 // reportError ends a run whose agent gave no report the engine can use: a missing `COMMIT:`,
 // `VERDICT:` or `TEST:` line, or a run that changed nothing and asked nothing.

@@ -322,20 +322,8 @@ func (s *Service) createPull(ctx context.Context, ticket int64, pr forge.PullReq
 	if pr.Draft {
 		why = draftForUnfinished
 	}
-	// A new pull request has no comments: its pending handoffs are those of its description (TD-4).
-	pending := nextactions.CurrentPatches(nextactions.BotTexts(forge.PullRequest{Body: nextactions.Strip(pr.Body), Author: s.Bot}, nil, s.Bot))
-	if len(pending) > 0 {
-		parent, err := s.isParentHead(ctx, ticket, pr.Head)
-		if err != nil {
-			return forge.PullRequest{}, "", err
-		}
-		if !parent {
-			body, err := nextactions.ApplyGate(pr.Body, nextactions.BuildGate(pending))
-			if err != nil {
-				return forge.PullRequest{}, "", fmt.Errorf("description of the pull request from %s: %w", pr.Head, err)
-			}
-			pr.Body, pr.Draft = body, true
-		}
+	if pr, err = s.withPendingGate(ctx, ticket, pr); err != nil {
+		return forge.PullRequest{}, "", err
 	}
 	opened, err = s.T.CreatePullRequest(ctx, pr)
 	if !pr.Draft || !errors.Is(err, forge.ErrUnsupported) {
@@ -351,6 +339,26 @@ func (s *Service) createPull(ctx context.Context, ticket int64, pr forge.PullReq
 		return forge.PullRequest{}, "", retry
 	}
 	return opened, draftNote(opened, err, why), nil
+}
+
+// withPendingGate is pr, a pull request about to open, as a draft with the "Before merging" block when its
+// description holds a pending handoff and its head is not the ticket's parent branch; else pr as it is.
+func (s *Service) withPendingGate(ctx context.Context, ticket int64, pr forge.PullRequest) (forge.PullRequest, error) {
+	// A new pull request has no comments: its pending handoffs are those of its description (TD-4).
+	pending := nextactions.CurrentPatches(nextactions.BotTexts(forge.PullRequest{Body: nextactions.Strip(pr.Body), Author: s.Bot}, nil, s.Bot))
+	if len(pending) == 0 {
+		return pr, nil
+	}
+	parent, err := s.isParentHead(ctx, ticket, pr.Head)
+	if err != nil || parent {
+		return pr, err
+	}
+	body, err := nextactions.ApplyGate(pr.Body, nextactions.BuildGate(pending))
+	if err != nil {
+		return pr, fmt.Errorf("description of the pull request from %s: %w", pr.Head, err)
+	}
+	pr.Body, pr.Draft = body, true
+	return pr, nil
 }
 
 // Why the engine makes a pull request a draft.

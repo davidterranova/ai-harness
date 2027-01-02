@@ -18,7 +18,7 @@ import (
 const JobReserve = project.AgentJobReserve
 
 // minCheckReserve is the least time kept before the job deadline for the engine's checks after an agent
-// call, until one check step of the run was a whole one (resumeGate.measured; #723, TD-3).
+// call, a second run included, until one check step of the run was a whole one (resumeGate.measured; #723, TD-3).
 const minCheckReserve = 5 * time.Minute
 
 // jobDeadlineError ends a run that the job deadline, or the time kept before it for the engine's
@@ -73,8 +73,9 @@ func (e *refusedCallError) why() string {
 }
 
 // checkReserve is the time kept before the job deadline for the engine's checks after a call of agent a
-// in the run of gate g (nil: a run that starts): 0 without a job deadline, or when no engine check
-// follows the call. The engine checks what a call did exactly when the call has a Stop hook, but for the
+// in the run of gate g (nil: a run that starts): the longest check step of the run, plus its longest single
+// check, for the second run of one that fails (#845, TD-4). It is 0 without a job deadline, or when no engine
+// check follows the call. The engine checks what a call did exactly when the call has a Stop hook, but for the
 // calls that resolve a moved branch (resumeGate.unchecked).
 func (s *Service) checkReserve(a agent.Agent, g *resumeGate) time.Duration {
 	switch {
@@ -85,9 +86,9 @@ func (s *Service) checkReserve(a agent.Agent, g *resumeGate) time.Duration {
 	case g.unchecked:
 		return 0
 	case g.wholeStep:
-		return g.longestStep
+		return g.longestStep + g.longestCheck
 	}
-	return max(minCheckReserve, g.longestStep)
+	return max(minCheckReserve, g.longestStep+g.longestCheck)
 }
 
 // callLimit is what the job gives an agent call that starts now: its end, the job deadline less the

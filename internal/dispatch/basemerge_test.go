@@ -222,11 +222,12 @@ func TestAFailureAfterAMergeIsCompared(t *testing.T) {
 		want, not []string
 		ran       []string // before the retry
 	}{
-		"only after the merge (AC-12)": {holds(tip1), nil, 40 * time.Minute, []string{blames, "`main`"}, []string{unknown}, []string{"+" + tip1, ""}},
-		"without it too (AC-14)":       {always, nil, 40 * time.Minute, nil, []string{blames, unknown, "`main`"}, []string{"+" + tip1, ""}},
-		"no time for it (AC-15)":       {holds(tip1), []time.Duration{time.Minute}, 11 * time.Minute, []string{unknown}, []string{blames}, []string{"+" + tip1}},
-		"no time to stop it":           {holds(tip1), []time.Duration{time.Minute}, 11*time.Minute + 30*time.Second, []string{unknown}, []string{blames}, []string{"+" + tip1}},
-		"cut by the time it has":       {always, []time.Duration{2 * time.Minute, untilStopped}, 14 * time.Minute, []string{unknown}, []string{blames}, []string{"+" + tip1, ""}},
+		// A failed check runs twice before it is compared (#845).
+		"only after the merge (AC-12)": {holds(tip1), nil, 40 * time.Minute, []string{blames, "`main`"}, []string{unknown}, []string{"+" + tip1, "+" + tip1, ""}},
+		"without it too (AC-14)":       {always, nil, 40 * time.Minute, nil, []string{blames, unknown, "`main`"}, []string{"+" + tip1, "+" + tip1, ""}},
+		"no time for it (AC-15)":       {holds(tip1), []time.Duration{time.Minute}, 11 * time.Minute, []string{unknown}, []string{blames}, []string{"+" + tip1, "+" + tip1}},
+		"no time to stop it":           {holds(tip1), []time.Duration{time.Minute}, 11*time.Minute + 30*time.Second, []string{unknown}, []string{blames}, []string{"+" + tip1, "+" + tip1}},
+		"cut by the time it has":       {always, []time.Duration{2 * time.Minute, 0, untilStopped}, 14 * time.Minute, []string{unknown}, []string{blames}, []string{"+" + tip1, "+" + tip1, ""}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newBaseEnv(t, tt.fails, tip1)
@@ -257,12 +258,12 @@ func TestARunThatEndsOnAFailureOfTheMerge(t *testing.T) {
 		want  string        // "" when the work is discarded
 		ran   []string
 	}{
-		"found before, no new merge (AC-13)": {holds(tip1), []string{tip1}, 30 * time.Minute, "fails only after the engine merged `main` at `111111111111`", []string{"+" + tip1, "", "+" + tip1}},
+		"found before, no new merge (AC-13)": {holds(tip1), []string{tip1}, 30 * time.Minute, "fails only after the engine merged `main` at `111111111111`", []string{"+" + tip1, "+" + tip1, "", "+" + tip1, "+" + tip1}},
 		"found before, a later merge is not the cause": {holds(tip1), []string{tip1, tip2}, 30 * time.Minute, "merged `main` at `111111111111`",
-			[]string{"+" + tip1, "", "+" + tip1 + "+" + tip2, "+" + tip1}},
-		"merged before the last step": {func(tree string) bool { return tree == "" || strings.Contains(tree, tip2) }, []string{"", tip2}, 30 * time.Minute, "", []string{"", "+" + tip2, ""}},
-		"unknown":                     {always, []string{"", tip2}, 9 * time.Minute, "it is not known whether", []string{"", "+" + tip2}},
-		"fails without it too":        {always, []string{tip1}, 30 * time.Minute, "", []string{"+" + tip1, "", "+" + tip1}},
+			[]string{"+" + tip1, "+" + tip1, "", "+" + tip1 + "+" + tip2, "+" + tip1 + "+" + tip2, "+" + tip1}},
+		"merged before the last step": {func(tree string) bool { return tree == "" || strings.Contains(tree, tip2) }, []string{"", tip2}, 30 * time.Minute, "", []string{"", "", "+" + tip2, "+" + tip2, ""}},
+		"unknown":                     {always, []string{"", tip2}, 9 * time.Minute, "it is not known whether", []string{"", "", "+" + tip2, "+" + tip2}},
+		"fails without it too":        {always, []string{tip1}, 30 * time.Minute, "", []string{"+" + tip1, "+" + tip1, "", "+" + tip1, "+" + tip1}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newBaseEnv(t, tt.fails, tt.tips...)
@@ -297,7 +298,7 @@ func TestABusyBaseIsMergedABoundedNumberOfTimes(t *testing.T) {
 	covered := finished(coverageReport("fix: x", "- **AC-1** a: T"), sess1, 1, 1)
 	report := e.run(t, report1(), report1(), covered)
 	e.delivered(t, report)
-	e.wantRan(t, "+"+tip1, "", "+"+tip1+"+"+tip2, "+"+tip1+"+"+tip2+"+"+tip3)
+	e.wantRan(t, "+"+tip1, "+"+tip1, "", "+"+tip1+"+"+tip2, "+"+tip1+"+"+tip2+"+"+tip3)
 	if len(e.work.fetched) != 3 {
 		t.Errorf("%d fetches, want 3", len(e.work.fetched))
 	}
@@ -560,7 +561,7 @@ func TestARealPartMergesItsParentBranchOnly(t *testing.T) {
 func TestARealRunResolvesTheBasesConflict(t *testing.T) {
 	checks := 0
 	e := newRealEnv(t, func(string) error {
-		if checks++; checks <= 2 { // the first check step, and its comparison
+		if checks++; checks <= 3 { // the first check step, with its second run (#845), and its comparison
 			return errCheck
 		}
 		return nil

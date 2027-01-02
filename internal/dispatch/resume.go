@@ -50,19 +50,23 @@ type resumeGate struct {
 	// for a turn-limit resume, nil (the start's budget) for any other (FR-1).
 	found      *float64
 	segBudgets []*float64
-	// longestStep is the longest check step of the engine measured so far in the run, and wholeStep
-	// whether one of them measured a whole step (measured); unchecked is set once no engine check
-	// follows the run's calls any more (a moved branch's conflicts). checkReserve reads them (#723).
-	longestStep time.Duration
-	wholeStep   bool
-	unchecked   bool
+	// longestStep is the longest check step of the engine measured so far in the run, second runs of a
+	// check left out, and wholeStep whether one of them measured a whole step (measured); longestCheck is
+	// the longest run of a single project check in those steps, second runs included (#845). unchecked is
+	// set once no engine check follows the run's calls any more (a moved branch's conflicts). checkReserve
+	// reads them (#723).
+	longestStep, longestCheck time.Duration
+	wholeStep                 bool
+	unchecked                 bool
+	// notes are the unstable checks and the unconfirmed failures of the run, for the comment that ends it.
+	notes checkNotes
 	// memory measures the run, and lastCheck tells whether its latest window was a check's, not a call's
 	// (#816).
 	memory    *memwatch.Measure
 	lastCheck bool
 }
 
-// measured notes a check step of the engine that took d. whole tells that d is the time of a full step:
+// measured notes a check step of the engine that took d, second runs left out. whole tells that d is the time of a full step:
 // every project check passed, or the reproducer's `TEST:` command ran. A step that stops at a failed
 // check is not whole, and leaves the floor of the reserve in place (FR-15).
 func (g *resumeGate) measured(d time.Duration, whole bool) {
@@ -246,8 +250,8 @@ func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.Res
 	watched, done := r.gate.watch(ctx, false)
 	res, err := r.s.Runner.Run(watched, req)
 	done()
-	if h := res.StopHook; h != nil {
-		r.s.Log.Info("stop hook", "issue", r.issue, "agent", req.Agent.Name, "blocks", h.Blocks, "reasons", h.Reasons)
+	for _, u := range r.s.ReadStopHook(r.issue, req.Agent.Name, res.StopHook) { // of a failed call too
+		r.gate.noteUnstable(u.Check, u.Output)
 	}
 	res.Delegation = req.Delegation
 	res.Text = neutralise(res.Text)

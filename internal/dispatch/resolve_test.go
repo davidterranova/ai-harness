@@ -146,11 +146,13 @@ func (e *resolveEnv) unchangedTicket(t *testing.T, status, label string) {
 	}
 }
 
+// checksFailing is a check runner that fails its first check that many times, each confirmed by the second
+// run (#845), then passes.
 func checksFailing(times int) CheckRunner {
 	calls := 0
 	return func(context.Context, string, string) (string, error) {
 		calls++
-		if calls <= times {
+		if calls <= 2*times {
 			return "--- FAIL: TestExport", errors.New("exit status 1")
 		}
 		return "ok", nil

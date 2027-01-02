@@ -59,7 +59,7 @@ type fakeWork struct {
 	// earlier are returned by EarlierCommits for the commit it is asked about, earlierErr with them.
 	earlier    map[string][]string
 	earlierErr error
-	trees      int // the calls of WorkTree
+	workTree   func() (string, error) // what WorkTree returns, when set
 	fakeBase
 }
 
@@ -112,10 +112,12 @@ func (f *fakeWork) ContinueMerge(_ context.Context, _ string, _ gitops.KeptMerge
 	return fresh, "the fake holds none", nil
 }
 
-// WorkTree is another hash at each call: the agent changed something.
+// WorkTree is another hash once the engine has listed what an agent call changed, as if it changed something.
 func (f *fakeWork) WorkTree(context.Context) (string, error) {
-	f.trees++
-	return fmt.Sprintf("tree%d", f.trees), nil
+	if f.workTree != nil {
+		return f.workTree()
+	}
+	return fmt.Sprintf("tree%d", f.calls), nil
 }
 
 func (f *fakeWork) Edited(context.Context) ([]string, error) { return f.edited, nil }
@@ -419,7 +421,7 @@ func TestFailingCheckGetsOneRetry(t *testing.T) {
 	calls := 0
 	checks := func(context.Context, string, string) (string, error) {
 		calls++
-		if calls == 1 {
+		if calls <= 2 {
 			return "--- FAIL: TestX", errors.New("exit status 1")
 		}
 		return "ok", nil
@@ -443,7 +445,7 @@ func TestCommitAndPullRequestAfterAFailedCheckDescribeTheWholeChange(t *testing.
 	calls := 0
 	checks := func(context.Context, string, string) (string, error) {
 		calls++
-		if calls == 1 {
+		if calls <= 2 {
 			return "QF1001", errors.New("exit status 1")
 		}
 		return "ok", nil

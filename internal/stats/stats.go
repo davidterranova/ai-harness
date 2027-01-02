@@ -85,6 +85,8 @@ type Run struct {
 	Memory Memory
 	// Problems are the harness problems the run reported (usage.Record.Problems); empty for most runs.
 	Problems []string
+	// UnstableChecks are the commands of the run's unstable checks (usage.Record.UnstableChecks).
+	UnstableChecks []string
 	// Place is where the run is recorded: the comment, review or line comment that reports it.
 	Place Place
 	// Budget is the ticket's budget the run's record holds, or that a refusal names (usage.Run.Budget);
@@ -138,6 +140,9 @@ type Report struct {
 	Problems []Problem
 	// Findings lists the blocking findings Outcomes counts, oldest review first.
 	Findings []Finding
+	// UnstableChecks groups the unstable checks of the runs of the period by command (Problem.Text), the one
+	// unstable in the most runs first.
+	UnstableChecks []Problem
 }
 
 // Ran tells whether any agent ran in the period.
@@ -320,7 +325,8 @@ func Aggregate(tickets []Ticket, from, to time.Time) Report {
 	sort.Slice(r.OverBudget, func(i, j int) bool { return r.OverBudget[i].Number < r.OverBudget[j].Number })
 	r.ByAgent, r.ByModel, r.ByWorkflow, r.ByWeek = agents.sorted(), models.sorted(), workflows.sorted(), weeks.sorted()
 	r.Outcomes = outcomes(tickets, from, to)
-	r.Problems = problems(tickets, from, to)
+	r.Problems = byText(tickets, from, to, func(run Run) []string { return run.Problems })
+	r.UnstableChecks = byText(tickets, from, to, func(run Run) []string { return run.UnstableChecks })
 	r.Findings = findings(tickets, from, to)
 	return r
 }
