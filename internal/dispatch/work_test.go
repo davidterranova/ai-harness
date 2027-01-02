@@ -60,6 +60,7 @@ type fakeWork struct {
 	earlier    map[string][]string
 	earlierErr error
 	trees      int // the calls of WorkTree
+	fakeBase
 }
 
 func (f *fakeWork) EarlierCommits(_ context.Context, _, _, commit string) ([]string, error) {
@@ -149,7 +150,10 @@ func (f *fakeWork) MergeRemote(context.Context, string) (gitops.MergeResult, err
 	return f.remote[min(f.remotes, len(f.remote))-1], nil
 }
 
-func (f *fakeWork) WithMarkers([]string) []string {
+func (f *fakeWork) WithMarkers(paths []string) []string {
+	if len(paths) > 0 && f.unresolved != nil {
+		return f.unresolved
+	}
 	if f.stuck != nil {
 		return f.stuck
 	}

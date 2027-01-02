@@ -302,7 +302,7 @@ func TestTheLastWindowCountsForItsOwnFailure(t *testing.T) {
 		"no report":                                  {&reportError{"no COMMIT"}, false, usage.CauseMemory},
 		"an unusable report":                         {&unusableError{}, false, usage.CauseMemory},
 		"no report, after a check that passed":       {&reportError{"no COMMIT"}, true, usage.CauseReport},
-		"a failing check":                            {&checksError{"a fails"}, true, usage.CauseMemory},
+		"a failing check":                            {&checksError{msg: "a fails"}, true, usage.CauseMemory},
 		"an engine step":                             {boom, false, usage.CauseOther},
 		"a changed git state":                        {&checkoutError{boom}, false, usage.CauseOther},
 		"a changed git state and a call that failed": {errors.Join(&checkoutError{boom}, ofWork(&agent.TimeoutError{})), false, usage.CauseMemory},

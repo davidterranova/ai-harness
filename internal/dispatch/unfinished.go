@@ -138,6 +138,10 @@ type runWork struct {
 	// committed is set once the run's change is committed for its delivery: push has its own way to keep
 	// it (keep).
 	committed bool
+	// steps is what the base steps did (#843). rebuilt is set once the change was taken out of their merges,
+	// for a push refused because of one (saveWithoutMerges).
+	steps   baseSteps
+	rebuilt bool
 }
 
 // answered notes an agent call that ended by itself with text.
@@ -176,9 +180,10 @@ func (w *runWork) unresolved(work Workspace) []string {
 // stoppedByTime tells whether err ended a run whose unfinished work the engine keeps (TD-4): an
 // implementer's or a reproducer's, stopped by the job deadline, by the agent's own timeout, by a stall
 // (#813), or by a further call refused for lack of time. A run that also changed the git state, reached the usage limit,
-// was paused or was marked lost never qualifies, nor one whose commit push has kept already.
+// was paused or was marked lost never qualifies, nor one whose commit push has kept already. Two failures
+// that a merge of the base step causes count as such a stop (keepsFailedWork, #843).
 func (r *stateRun) stoppedByTime(err error) bool {
-	return r.work != nil && r.kept == nil && endedByTime(err)
+	return r.work != nil && r.kept == nil && (endedByTime(err) || keepsFailedWork(err))
 }
 
 // endedByTime tells whether a time limit ended the run, and nothing that rules out keeping its work: the
@@ -248,11 +253,18 @@ func (r *stateRun) saveUnfinished(ctx context.Context, cause error) (*savedWork,
 // save does the steps of TD-7, in order. An error means that nothing was pushed: what fails after the
 // push is a note of the result.
 func (r *stateRun) save(ctx context.Context, cause error) (*savedWork, error) {
-	s, w, work, stop := r.s, r.work, r.s.States.Work, stopSentence(r.s, cause)
-	if w.committed { // stopped in push, whose keep failed too
+	w, work := r.work, r.s.States.Work
+	var refused *workflowsError
+	if w.committed && !errors.As(cause, &refused) { // stopped in push, whose keep failed too
 		return nil, cause
 	}
 	if err := r.checkStopped(ctx); err != nil {
+		return nil, err
+	}
+	if refused != nil {
+		return r.saveWithoutMerges(ctx, cause, refused)
+	}
+	if err := r.undoBase(ctx, "the run was stopped while the agent resolved it", ""); err != nil {
 		return nil, err
 	}
 	unresolved := w.unresolved(work) // before changes puts a CI file back
@@ -266,19 +278,25 @@ func (r *stateRun) save(ctx context.Context, cause error) (*savedWork, error) {
 			delete(r.ci, p) // a half-merged CI file is no change to hand over
 		}
 		return &savedWork{lost: fmt.Sprintf("Its work was not kept and nothing was pushed: the merge of `%s` into `%s` is not resolved in %s.", w.mergedFrom, w.branch, quoteAll(unresolved))}, nil
+	case w.merged(): // right before it, the run had a change: the base may hold all of it by now (EC-16 of #843)
 	case len(changed) == 0 && len(r.ci) > 0:
 		return &savedWork{lost: "It changed only CI files, which agents may not push, so nothing was pushed."}, nil
 	case len(changed) == 0:
 		return &savedWork{lost: "It had changed no file, so there was no work to keep and nothing was pushed."}, nil
 	}
-	saved := &savedWork{stop: stop, checks: r.finalChecks(ctx, cause)}
+	return r.pushUnfinished(ctx, cause, &savedWork{stop: stopSentence(r.s, cause), checks: r.finalChecks(ctx, cause)})
+}
 
+// pushUnfinished commits the working tree and pushes it as the run's unfinished work, whose stop sentence,
+// checks and notes saved holds.
+func (r *stateRun) pushUnfinished(ctx context.Context, cause error, saved *savedWork) (*savedWork, error) {
+	s, w, work := r.s, r.work, r.s.States.Work
 	subject, summary := r.unfinishedText()
-	message := fmt.Sprintf("%s\n\nUnfinished work of the %s agent. %s", subject, r.agent.Name, commitStop(stop, cause))
+	message := fmt.Sprintf("%s\n\nUnfinished work of the %s agent. %s", subject, r.agent.Name, commitStop(saved.stop, cause))
 	if summary != "" {
 		message += "\n\n" + summary
 	}
-	short, err := work.Commit(ctx, message+fmt.Sprintf("\n\nRefs #%d", r.is.Number))
+	short, err := r.commit(ctx, message+fmt.Sprintf("\n\nRefs #%d", r.is.Number))
 	if err != nil {
 		return nil, fmt.Errorf("commit it: %w", err)
 	}
@@ -286,10 +304,17 @@ func (r *stateRun) save(ctx context.Context, cause error) (*savedWork, error) {
 		return nil, err
 	}
 	if err := work.Push(ctx, w.branch); err != nil {
+		if refused := r.workflowsRefusal(ctx, err, short); refused != nil {
+			return r.saveWithoutMerges(ctx, cause, refused)
+		}
 		if !gitops.Rejected(err) {
 			return nil, fmt.Errorf("push it to %s: %w", w.branch, err)
 		}
 		if err := r.keep(ctx, w.branch, short, nil, err); r.kept == nil {
+			var refused *workflowsError
+			if errors.As(err, &refused) {
+				return r.saveWithoutMerges(ctx, cause, refused)
+			}
 			return nil, err
 		}
 		return nil, nil // no merge and no agent call (EC-6): failKept names the branch
@@ -430,8 +455,14 @@ func stopSentence(s *Service, err error) string {
 		tout    *agent.TimeoutError
 		quiet   *agent.StalledError
 		refused *refusedCallError
+		checks  *checksError
+		push    *workflowsError
 	)
 	switch {
+	case errors.As(err, &checks) && checks.finding != nil:
+		return upperFirst(checks.stop) + ". " + checks.finding.sentence()
+	case errors.As(err, &push):
+		return push.sentence()
 	case errors.As(err, &jd):
 		return strings.TrimSpace(fmt.Sprintf("The job's time ran out (job timeout %s). %s", s.JobTimeout, jobStopDetail(err)))
 	case errors.As(err, &refused):
@@ -445,14 +476,27 @@ func stopSentence(s *Service, err error) string {
 }
 
 // commitStop is stop, the sentence on what stopped the run, for the commit message. A stall's leaves out
-// the last tool call: a closing keyword in a command would count once the branch is merged.
+// the last tool call: a closing keyword in a command would count once the branch is merged. What a merge of
+// the base step did is left out too: the commit speaks of the change (TD-8 of #843).
 func commitStop(stop string, cause error) string {
-	var quiet *agent.StalledError
-	if errors.As(cause, &quiet) {
+	var (
+		quiet  *agent.StalledError
+		checks *checksError
+		push   *workflowsError
+	)
+	switch {
+	case errors.As(cause, &quiet):
 		return fmt.Sprintf("The agent's call stalled: its CLI sent no event for %s.", quiet.Silence.Round(time.Second))
+	case errors.As(cause, &checks):
+		return "A project check still fails."
+	case errors.As(cause, &push):
+		return "The push of the finished run was refused."
 	}
 	return stop
 }
+
+// upperFirst is s with its first letter in upper case.
+func upperFirst(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 
 // failUnfinished reports a run that its time stopped, with what became of its unfinished work, and the
 // record of the work when it is on the ticket's branch.
@@ -483,6 +527,7 @@ func (r *stateRun) failUnfinished(ctx context.Context, err error, saved *savedWo
 	for _, n := range saved.notes {
 		b.WriteString("\n\n> ⚠️ " + n)
 	}
+	b.WriteString(r.baseReport(false))
 	fmt.Fprintf(&b, "\n\n[Run log](%s). Comment `/ai retry` %s.", s.RunURL, next)
 	if ci := r.ciStopped(); ci != "" && !saved.ciHandedOver {
 		b.WriteString("\n\n" + ci)

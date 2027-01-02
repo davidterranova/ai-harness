@@ -213,6 +213,11 @@ func (r Repo) MergeBaseAs(ctx context.Context, branch, base, message string) (Me
 	if _, err := r.git(ctx, "merge-base", "--is-ancestor", "origin/"+base, "HEAD"); err == nil {
 		return MergeResult{}, nil
 	}
+	return r.mergeOrigin(ctx, base, message)
+}
+
+// mergeOrigin merges origin/<base>, which HEAD lacks, as MergeBaseAs does, without a fetch.
+func (r Repo) mergeOrigin(ctx context.Context, base, message string) (MergeResult, error) {
 	args := []string{"-c", "user.name=" + r.AuthorName, "-c", "user.email=" + r.AuthorEmail, "merge", "--quiet", "--no-edit"}
 	if message != "" {
 		args = append(args, "-m", message)
@@ -548,12 +553,21 @@ func Protected(paths []string) []string {
 }
 
 // reference is the commit an agent's changes are measured against: HEAD, or MERGE_HEAD during a
-// merge in progress (see Restore).
+// merge in progress (see Restore). During one that BringBase left, it is the commit that holds the CI files
+// of that merge: one that merged without a conflict keeps the merged content.
 func (r Repo) reference(ctx context.Context) string {
-	if _, err := r.git(ctx, "rev-parse", "-q", "--verify", "MERGE_HEAD"); err == nil {
-		return "MERGE_HEAD"
+	tip, err := r.commitOf(ctx, "MERGE_HEAD")
+	if err != nil {
+		return "HEAD"
 	}
-	return "HEAD"
+	// A merge that was given up may have left the ref: its parents tell which merge it is of.
+	head, herr := r.commitOf(ctx, "HEAD")
+	if out, err := r.git(ctx, "rev-list", "--parents", "-n", "1", openMerge, "--"); err == nil && herr == nil {
+		if f := strings.Fields(out); len(f) == 3 && f[1] == head && f[2] == tip {
+			return openMerge
+		}
+	}
+	return "MERGE_HEAD"
 }
 
 // Patch returns the changes to the given paths, against the commit Restore brings them back to, as
@@ -620,11 +634,23 @@ func (r Repo) Commit(ctx context.Context, message string) (string, error) {
 		out, err := r.git(ctx, "rev-parse", "--short=12", "HEAD")
 		return strings.TrimSpace(out), err
 	}
+	return r.commitAll(ctx, message)
+}
+
+// CommitAlways is Commit, but it makes a commit with the message even when there is nothing to commit: after
+// a merge of the base, whose own commit is not the run's, and which may hold the run's whole change already.
+func (r Repo) CommitAlways(ctx context.Context, message string) (string, error) {
+	return r.commitAll(ctx, message, "--allow-empty")
+}
+
+// commitAll stages everything and commits it, with these options of git commit too.
+func (r Repo) commitAll(ctx context.Context, message string, options ...string) (string, error) {
 	before, _ := r.git(ctx, "rev-parse", "-q", "--verify", "HEAD") // "" on an unborn branch
 	if _, err := r.git(ctx, "add", "--all"); err != nil {
 		return "", err
 	}
-	if _, err := r.git(ctx, "-c", "user.name="+r.AuthorName, "-c", "user.email="+r.AuthorEmail, "commit", "--quiet", "-m", message); err != nil {
+	args := append([]string{"-c", "user.name=" + r.AuthorName, "-c", "user.email=" + r.AuthorEmail, "commit", "--quiet", "-m", message}, options...)
+	if _, err := r.git(ctx, args...); err != nil {
 		return "", err
 	}
 	if err := r.checkCommitted(ctx, strings.TrimSpace(before)); err != nil {

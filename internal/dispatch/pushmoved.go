@@ -33,7 +33,13 @@ func (r *stateRun) push(ctx context.Context, branch, sha string) error {
 	s, work := r.s, r.s.States.Work
 	for attempt := 1; ; attempt++ {
 		err := work.Push(ctx, branch)
-		if err == nil || !gitops.Rejected(err) { // a refusal (protection, permission) fails the run as it is
+		if err == nil {
+			return nil
+		}
+		if refused := r.workflowsRefusal(ctx, err, sha); refused != nil { // for a merge of the base step (#843)
+			return refused
+		}
+		if !gitops.Rejected(err) { // another refusal (protection, permission) fails the run as it is
 			return err
 		}
 		s.Log.Warn("push rejected: the branch moved during the run", "issue", r.is.Number, "branch", branch, "attempt", attempt, "error", err)
@@ -102,6 +108,9 @@ func (r *stateRun) keep(ctx context.Context, branch, sha string, conflicts []str
 	kept := keptBranch(branch, sha)
 	if err := r.s.States.Work.Push(ctx, kept); err != nil {
 		r.s.Log.Error("cannot keep the run's commit on a branch of its own", "issue", r.is.Number, "branch", kept, "error", err)
+		if refused := r.workflowsRefusal(ctx, err, sha); refused != nil {
+			return refused
+		}
 		return fmt.Errorf("%w; keeping the run's commit on the branch %s failed too: %w", cause, kept, err)
 	}
 	r.kept = &keptWork{branch: branch, kept: kept, conflicts: conflicts}
@@ -128,6 +137,7 @@ func (r *stateRun) failKept(ctx context.Context, err error) error {
 	}
 	body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n> ⚠️ %s. The run's commit is kept on the branch `%s`, not on `%s`, so its work is not lost. Merge `%s` into `%s` and resolve the conflicts yourself%s\n\n[Run log](%s).",
 		r.agent.Name, oneLine(err.Error()), what, k.kept, k.branch, k.kept, k.branch, next, s.RunURL)
+	body += r.baseReport(false)
 	if ci := r.ciStopped(); ci != "" {
 		body += "\n\n" + ci
 	}
