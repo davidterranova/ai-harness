@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -35,9 +36,10 @@ type attached struct {
 // the run's directory of full texts, where the agent may read it: an agent has no network and no token,
 // so a link alone tells it nothing. t is as it is when it links none. An attachment that cannot be read
 // never stops the run: the section says so and why, and the agent decides whether it can do without.
-// Each is downloaded once per run.
+// Each is downloaded once per run. What a part from another repository links is not looked for.
 func (s *Service) withAttachments(ctx context.Context, issue int64, t task) task {
-	found := s.T.FindAttachments(t.String())
+	own := slices.DeleteFunc(slices.Clone(t), func(p section) bool { return p.foreign })
+	found := s.T.FindAttachments(own.String())
 	rt := textsOf(ctx)
 	if len(found) == 0 || rt == nil {
 		return t

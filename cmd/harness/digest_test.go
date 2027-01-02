@@ -101,13 +101,13 @@ func TestRetroStep(t *testing.T) {
 					}
 					return []byte(tt.plan), nil
 				},
-				load: func() (agent.Config, agent.Runner, error) {
+				load: func() (agent.Config, func() agent.Runner, error) {
 					cfg, err := agent.Load(fstest.MapFS{
 						"claude.yaml":       {Data: []byte("auth: { mode: oauth_token }\nmodels: { default: claude-sonnet-5-5 }\ndefaults: { model: default, max_turns: 40, timeout: 20m }\n")},
 						"agents/retro.yaml": {Data: []byte("name: retro\nprompt: p.md\ntools: { allow: [Read] }\n")},
 						"p.md":              {Data: []byte("prompt")},
 					})
-					return cfg, runner, err
+					return cfg, func() agent.Runner { return runner }, err
 				},
 			}
 			if err := st.run(ctx); err != nil {

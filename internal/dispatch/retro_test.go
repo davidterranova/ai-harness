@@ -347,7 +347,7 @@ func TestRetroTask(t *testing.T) {
 
 func TestRetroNote(t *testing.T) {
 	mem, svc := retroSetup(t, &retroRunner{})
-	res := svc.RetroNote(context.Background(), retroDigest, RetroQuietNote, false)
+	res := svc.RetroNote(context.Background(), retroDigest, RetroQuietNote, nil, false)
 	if res.Action != RetroSkipped || len(mem.Comments[retroDigest]) != 1 || !strings.Contains(mem.Comments[retroDigest][0], "quiet") {
 		t.Fatalf("note %+v, comments %q", res, mem.Comments[retroDigest])
 	}
