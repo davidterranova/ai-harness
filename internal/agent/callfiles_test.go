@@ -48,7 +48,7 @@ func TestArgsRefuseWritesOfTheEnginesFiles(t *testing.T) {
 	}
 	callDir := filepath.Base(h.dir)
 	refused := []string{filepath.Base(in.Prompt), RunDirPrefix + "1/policy.json",
-		filepath.Join(callDir, hookLockFile), filepath.Join(callDir, runningPrefix+"x.json"), filepath.Join(callDir, stopRecordPrefix+"x.json")}
+		filepath.Join(callDir, hookLockFile), filepath.Join(callDir, "state.json.tmp"), filepath.Join(callDir, runningPrefix+"x.json"), filepath.Join(callDir, stopRecordPrefix+"x.json")}
 	entries, err := os.ReadDir(h.dir)
 	if err != nil {
 		t.Fatal(err)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -95,6 +96,28 @@ type HookConfig struct {
 type HookOutcome struct {
 	Blocks  int      `json:"blocks"`
 	Reasons []string `json:"reasons"`
+	// Unstable are the project checks that failed, then passed when the hook ran them again, each once
+	// (#847).
+	Unstable []UnstableCheck `json:"unstable,omitempty"`
+	// Unread is why the state could not be read after the call, which says nothing then; nil when it was
+	// read.
+	Unread error `json:"-"`
+}
+
+// UnstableCheck is a check that a Stop hook found unstable, by its command, with the end of the output of its
+// latest failure.
+type UnstableCheck struct {
+	Check  string `json:"check"`
+	Output string `json:"output"`
+}
+
+// AddUnstable notes the unstable check c, in the place of an earlier failure of the same check.
+func (o *HookOutcome) AddUnstable(c UnstableCheck) {
+	if i := slices.IndexFunc(o.Unstable, func(u UnstableCheck) bool { return u.Check == c.Check }); i >= 0 {
+		o.Unstable[i] = c
+		return
+	}
+	o.Unstable = append(o.Unstable, c)
 }
 
 // ReadHookConfig reads a hook configuration file and checks its version and mode.
@@ -145,16 +168,13 @@ func ReadHookState(path string) (HookOutcome, error) {
 	return st, nil
 }
 
-// WriteHookState replaces a hook's state file, readable by its owner only.
+// WriteHookState replaces a hook's state file, readable by its owner only, in one step: a hook that is
+// killed leaves the state before or the new one, never a part.
 func WriteHookState(path string, st HookOutcome) error {
 	if st.Reasons == nil {
 		st.Reasons = []string{}
 	}
-	b, err := json.Marshal(st)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(path, b, 0o600); err != nil {
+	if err := writeWhole(path, st); err != nil {
 		return fmt.Errorf("write the hook state: %w", err)
 	}
 	return nil
@@ -170,7 +190,7 @@ const (
 // callFiles are the engine's files in the call's directory, as patterns: all it holds but the CLI's
 // temporary directory. No Write or Edit of the agent may change them (tempDenied), so a new file of the
 // engine there needs its name here.
-var callFiles = []string{hookSettingsFile, hookConfigFile, hookStateFile, hookLockFile, SandboxPrefixConfig, ShellPrefixScript,
+var callFiles = []string{hookSettingsFile, hookConfigFile, hookStateFile, hookStateFile + wholeSuffix, hookLockFile, SandboxPrefixConfig, ShellPrefixScript,
 	runningPrefix + "*", stopRecordPrefix + "*"}
 
 // hookFiles are the per-call files of the engine, in a directory of their own outside the checkout: the
@@ -317,14 +337,14 @@ func (h *hookFiles) writeHook(ctx context.Context, req Request, exe, checkoutDir
 }
 
 // outcome reads the state the hook left; nil without a hook. A state that cannot be read gives an
-// outcome with no blocks: the engine's checks decide anyway.
+// outcome that says so (Unread): the engine's checks decide anyway.
 func (h *hookFiles) outcome() *HookOutcome {
 	if h == nil || !h.hook {
 		return nil
 	}
 	st, err := ReadHookState(h.state)
 	if err != nil {
-		return &HookOutcome{}
+		return &HookOutcome{Unread: err}
 	}
 	return &st
 }

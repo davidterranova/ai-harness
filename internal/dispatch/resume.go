@@ -250,8 +250,8 @@ func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.Res
 	watched, done := r.gate.watch(ctx, false)
 	res, err := r.s.Runner.Run(watched, req)
 	done()
-	if h := res.StopHook; h != nil {
-		r.s.Log.Info("stop hook", "issue", r.issue, "agent", req.Agent.Name, "blocks", h.Blocks, "reasons", h.Reasons)
+	for _, u := range r.s.ReadStopHook(r.issue, req.Agent.Name, res.StopHook) { // of a failed call too
+		r.gate.noteUnstable(u.Check, u.Output)
 	}
 	res.Delegation = req.Delegation
 	res.Text = neutralise(res.Text)

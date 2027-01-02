@@ -1689,9 +1689,14 @@ func FixTask(check, output string) string {
 
 // fixTaskOf is FixTask for the failed check o, and says when its failure was not confirmed (TD-3 of #842).
 func fixTaskOf(o checkOutcome) string {
+	return fixTaskFor(o, nextactions.UnconfirmedReason(o.Unconfirmed))
+}
+
+// fixTaskFor is fixTaskOf with why, in words, the failure was not confirmed, when it was not.
+func fixTaskFor(o checkOutcome, why string) string {
 	t := FixTask(o.Command, o.failure())
 	if o.Unconfirmed != "" {
-		t += fmt.Sprintf("\n\nThis failure was not confirmed by a second run: %s.", nextactions.UnconfirmedReason(o.Unconfirmed))
+		t += fmt.Sprintf("\n\nThis failure was not confirmed by a second run: %s.", why)
 	}
 	return t
 }

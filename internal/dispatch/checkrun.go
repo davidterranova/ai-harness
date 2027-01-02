@@ -43,11 +43,13 @@ type checkTimes struct{ step, longest time.Duration }
 
 // checkRule settles the project checks of one pass.
 type checkRule struct {
-	// run runs a check. A *jobDeadlineError tells that the job deadline cut the run, so it gave no verdict.
+	// run runs a check. A *jobDeadlineError tells that the job deadline cut the run, so it gave no verdict; in
+	// the Stop hook, that the call's end or the check's own time limit did.
 	run func(ctx context.Context, command string) (string, error)
 	// tree is a hash of the files that the engine would commit.
 	tree func(ctx context.Context) (string, error)
-	// left is the time left before the job deadline; ok is false without one.
+	// left is the time left before the job deadline, or before the Stop hook stops its checks; ok is false
+	// without such an end.
 	left func() (d time.Duration, ok bool)
 	now  func() time.Time
 	// margin is the time a second run must leave before the job deadline.

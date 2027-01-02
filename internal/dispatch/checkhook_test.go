@@ -46,6 +46,9 @@ func (r *stopCheckRunner) run(ctx context.Context, dir, command string) (string,
 	return "output of " + command, nil
 }
 
+// sameFiles is the tree hash of a checkout that nothing changes.
+func sameFiles(context.Context) (string, error) { return "tree", nil }
+
 func lastMsg(s string) []byte {
 	b, _ := json.Marshal(map[string]any{"hook_event_name": "Stop", "last_assistant_message": s})
 	return b
@@ -73,7 +76,7 @@ func TestCheckHook(t *testing.T) {
 			checks: []string{"go build ./...", "go vet ./...", "go test ./..."}, input: lastMsg("COMMIT: x"),
 			outcomes: map[string]error{"go vet ./...": exitCode(1)}, block: true,
 			reason: []string{"The project check `go vet ./...` failed", "output of go vet ./...", "exit status 1"},
-			ran:    []string{"go build ./...", "go vet ./..."}, label: "check `go vet ./...` failed"},
+			ran:    []string{"go build ./...", "go vet ./...", "go vet ./..."}, label: "check `go vet ./...` failed"},
 		{name: "every check passes", mode: agent.HookChecks, checks: []string{"a", "b"}, input: lastMsg("COMMIT: x"),
 			ran: []string{"a", "b"}},
 		{name: "AC-3: two blocks already, nothing runs", mode: agent.HookChecks, checks: []string{"a"}, input: lastMsg("COMMIT: x"),
@@ -114,7 +117,7 @@ func TestCheckHook(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			r := &stopCheckRunner{outcomes: tt.outcomes, stopAt: tt.stopAt, cancel: cancel}
-			d, err := CheckHook(ctx, cfg, tt.input, r.run, func() time.Time { return now })
+			d, err := CheckHook(ctx, cfg, tt.input, r.run, sameFiles, func() time.Time { return now })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -154,7 +157,7 @@ func TestCheckHookKeepsTheEndOfTheOutput(t *testing.T) {
 	long := strings.Repeat("a", 5000) + "THE END"
 	run := func(context.Context, string, string) (string, error) { return long, exitCode(1) }
 	cfg := agent.HookConfig{V: 1, Mode: agent.HookChecks, Checks: []string{"make lint"}, Dir: dir, State: state}
-	d, err := CheckHook(context.Background(), cfg, lastMsg("COMMIT: x"), run, time.Now)
+	d, err := CheckHook(context.Background(), cfg, lastMsg("COMMIT: x"), run, sameFiles, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +188,7 @@ func TestCheckHookReadsTheTranscript(t *testing.T) {
 	var ran int
 	run := func(context.Context, string, string) (string, error) { ran++; return "", exitCode(1) }
 	cfg := agent.HookConfig{V: 1, Mode: agent.HookChecks, Checks: []string{"a"}, Dir: dir, State: state}
-	d, err := CheckHook(context.Background(), cfg, input, run, time.Now)
+	d, err := CheckHook(context.Background(), cfg, input, run, sameFiles, time.Now)
 	if err != nil || d.Block || ran != 0 {
 		t.Errorf("decision %+v, err %v, %d runs; want an allowed question that runs nothing", d, err, ran)
 	}
@@ -219,7 +222,7 @@ func TestCheckHookErrors(t *testing.T) {
 			var ran int
 			run := func(context.Context, string, string) (string, error) { ran++; return "", exitCode(1) }
 			cfg := agent.HookConfig{V: 1, Mode: agent.HookChecks, Checks: []string{"a"}, Dir: dir, State: tt.state}
-			_, err := CheckHook(context.Background(), cfg, tt.input, run, time.Now)
+			_, err := CheckHook(context.Background(), cfg, tt.input, run, sameFiles, time.Now)
 			if err == nil || !strings.Contains(err.Error(), tt.want) || ran != 0 {
 				t.Errorf("err = %v, %d runs; want %q and no run", err, ran, tt.want)
 			}
