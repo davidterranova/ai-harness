@@ -34,7 +34,7 @@ Agents, prompts and Claude settings live in `harness/agents/`, `harness/prompts/
 When you move a ticket to **In Progress** (label `status/in-progress`), the `implementer` agent:
 
 1. works on the branch `ai/<number>-<title>`;
-2. edits the code, and the engine runs the checks in `.ai-harness/project.yaml`, giving the agent one retry if a check fails;
+2. edits the code, and the engine runs the checks in `.ai-harness/project.yaml`, running a failed one a second time and giving the agent one retry if it fails again;
 3. commits as `ai-bot`, pushes, opens a pull request that closes the ticket, and moves the ticket to **In Review** with a report comment.
 
 If it needs a decision, it asks in a comment and the ticket gets `ai/needs-input`: reply in a comment and it resumes. To run it again, move the ticket back to Todo and then to In Progress. Agents never touch `.gitea/`, and only you can push to or merge into `main`.

@@ -351,7 +351,7 @@ func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *
 	}
 	defer cleanup()
 	svc := *o.Service
-	svc.T, svc.Dir = NewView(o.Forge, orig.Cutoff), sc.Dir
+	svc.T, svc.Dir, svc.Log = NewView(o.Forge, orig.Cutoff), sc.Dir, o.Log
 	if o.Service.States != nil {
 		states := *o.Service.States
 		states.Work = sc.Repo
@@ -400,7 +400,9 @@ func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *
 	}
 	at := Attempt{Result: res, Err: runErr, Scratch: sc}
 	if svc.States != nil {
-		at.Checks = svc.RunChecks // in the scratch checkout, through the engine's check runner (NFR-1)
+		at.Checks = func(ctx context.Context) (failed, output string, err error) {
+			return svc.RunChecks(ctx, orig.Ticket, name) // in the scratch checkout, through the engine's check runner (NFR-1)
+		}
 	}
 	sc2 := o.Scorer.Score(ctx, orig, at)
 	line.Score = &sc2

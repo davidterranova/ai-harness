@@ -311,7 +311,7 @@ func (r *stateRun) save(ctx context.Context, cause error) (*savedWork, error) {
 }
 
 // finalChecks are the results of the project's checks on the tree to push (TD-6): those of the last check
-// step when no agent call ran since, else of one more run of every check, past a failing one, until the
+// step when no agent call ran since, else of one more pass over every check, past a failing one, until the
 // job deadline. After a stall no check runs and every one is not completed, whatever an earlier step gave:
 // its results are those of an older tree (TD-6 of #808). A reproducer's work gets none.
 func (r *stateRun) finalChecks(ctx context.Context, cause error) []nextactions.CheckResult {
@@ -324,8 +324,10 @@ func (r *stateRun) finalChecks(ctx context.Context, cause error) []nextactions.C
 	}
 	if calls := len(r.resumeGate().calls); calls > r.work.calls {
 		// Its error is only the deadline's, which leaves the checks from there on not completed.
-		results, _, _, _ := r.s.checkStep(ctx, r.resumeGate(), true)
-		r.work.checked(results, calls)
+		p := r.checkPass()
+		p.all, p.late = true, true // each check's result first, then second runs with the time left (#845)
+		outcomes, _, _ := r.s.runPass(ctx, p)
+		r.work.checked(resultsOf(outcomes), calls)
 	}
 	if r.work.checks == nil {
 		return []nextactions.CheckResult{}
@@ -484,10 +486,11 @@ func (r *stateRun) failUnfinished(ctx context.Context, err error, saved *savedWo
 		b.WriteString("\n\n> ⚠️ " + n)
 	}
 	fmt.Fprintf(&b, "\n\n[Run log](%s). Comment `/ai retry` %s.", s.RunURL, next)
-	if ci := r.ciStopped(); ci != "" && !saved.ciHandedOver {
-		b.WriteString("\n\n" + ci)
+	ci := ""
+	if !saved.ciHandedOver {
+		ci = r.ciStopped()
 	}
-	b.WriteString("\n\n" + r.failedClosing(err) + "\n\n" + r.tag)
+	e := r.ending(b.String(), ci, r.failedClosing(err))
 	if saved.lost == "" {
 		pull, opened := saved.pull.Number, saved.opened
 		if saved.earlier != nil {
@@ -498,9 +501,9 @@ func (r *stateRun) failUnfinished(ctx context.Context, err error, saved *savedWo
 		if err != nil {
 			return err
 		}
-		b.WriteString("\n" + line)
+		e.Tail += "\n" + line
 	}
-	return s.finishRun(ctx, number, r.claim.ID, b.String())
+	return r.finish(ctx, e)
 }
 
 // savedLine names the branch, and the pull request if any, that hold the unfinished work.

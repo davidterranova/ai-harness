@@ -167,5 +167,5 @@ func (r *stateRun) describe(ctx context.Context, pr forge.PullRequest, report, d
 	if next != nil {
 		fmt.Fprintf(&b, "\nThe ticket moves to **%s**.\n", next.Column)
 	}
-	return s.finishRun(ctx, number, r.claim.ID, r.foldRun(report, b.String(), "", fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)))
+	return r.finish(ctx, r.foldRun(report, b.String(), "", fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)))
 }

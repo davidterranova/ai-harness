@@ -29,10 +29,52 @@ const (
 	CheckNotCompleted = "not_completed" // cut by the job's time, or never run
 )
 
+// Why a failure of a project check is not confirmed: no second run settled it. The record of unfinished work
+// holds these codes.
+const (
+	UnconfirmedNoTime  = "no_time"          // too little time was left for a second run
+	UnconfirmedCut     = "cut"              // the job deadline cut the second run
+	UnconfirmedChanged = "files_changed"    // the files were no longer those of the first run
+	UnconfirmedUnread  = "files_unreadable" // whether the files changed could not be read
+)
+
 // CheckResult is the result of one project check on the commit that holds the unfinished work.
 type CheckResult struct {
 	Command string `json:"command"`
 	Result  string `json:"result"`
+	// Unstable is set for a check that passed at its second run, on the same files, after it had failed.
+	Unstable bool `json:"unstable,omitempty"`
+	// Unconfirmed is why a failure is not confirmed (UnconfirmedNoTime…), "" for a confirmed one.
+	Unconfirmed string `json:"unconfirmed,omitempty"`
+}
+
+// UnconfirmedReason says in words why a failure is not confirmed. A code it does not know, from a newer
+// engine, gets a text that claims nothing.
+func UnconfirmedReason(code string) string {
+	switch code {
+	case UnconfirmedNoTime:
+		return "too little time was left before the job deadline to run it again"
+	case UnconfirmedCut:
+		return "the job deadline cut its second run"
+	case UnconfirmedChanged:
+		return "the files changed after its first run started, so it was not run again"
+	case UnconfirmedUnread:
+		return "the files could not be compared, so it was not run again"
+	}
+	return "it was not run again"
+}
+
+// Text is the result in words, for a person or an agent.
+func (c CheckResult) Text() string {
+	switch {
+	case c.Result == CheckPassed && c.Unstable:
+		return "passed, unstable"
+	case c.Result == CheckFailed && c.Unconfirmed != "":
+		return "failed, not confirmed (" + UnconfirmedReason(c.Unconfirmed) + ")"
+	case c.Result == CheckPassed, c.Result == CheckFailed:
+		return c.Result
+	}
+	return "not completed"
 }
 
 // Unfinished is what the statement says.
@@ -57,18 +99,18 @@ func BuildUnfinished(u Unfinished) string {
 		b.WriteString("**Project checks** on this work:\n\n")
 	}
 	for _, c := range u.Checks {
-		mark, result := "⏳", "not completed"
+		mark := "⏳"
 		switch c.Result {
 		case CheckPassed:
-			mark, result = "✅", "passed"
+			mark = "✅"
 		case CheckFailed:
-			mark, result = "❌", "failed"
+			mark = "❌"
 		}
 		cmd := []rune(strings.ReplaceAll(plainLine(c.Command), "`", "'"))
 		if len(cmd) > checkCommandLimit {
 			cmd = append(cmd[:checkCommandLimit], '…')
 		}
-		fmt.Fprintf(&b, "- %s `%s`: %s\n", mark, string(cmd), result)
+		fmt.Fprintf(&b, "- %s `%s`: %s\n", mark, string(cmd), c.Text())
 	}
 	b.WriteString(UnfinishedEnd)
 	return b.String()

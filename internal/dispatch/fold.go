@@ -205,14 +205,14 @@ func (r *stateRun) reportTLDR(report string) (tldr, bad string) {
 
 // foldRun folds the comment of a run's report (TD-4): text is the lead line and the report, tail the
 // closing, the markers and the run tag, and ci the CI handoff section between them, "" when none.
-func (r *stateRun) foldRun(report, text, ci, tail string) string {
+func (r *stateRun) foldRun(report, text, ci, tail string) runEnding {
 	tldr, bad := r.reportTLDR(report)
 	v := newReportView(text)
 	if bad != "" {
 		v.Full += "\n" + bad + "\n"
 	}
 	v.TLDR, v.CI, v.Tail = tldr, ci, tail
-	return foldReport(v, reportLimit)
+	return runEnding{reportView: v, fold: true}
 }
 
 // reportView is a report comment in named parts (TD-4): Lead+Full+CI+Note+Tail is the comment as
