@@ -67,6 +67,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
     - [A stalled call](usage/limits-and-cost.md#a-stalled-call)
     - [The job's memory](usage/limits-and-cost.md#the-jobs-memory)
     - [The unfinished work of a stopped run](usage/limits-and-cost.md#the-unfinished-work-of-a-stopped-run)
+      - [The automatic continuation](usage/limits-and-cost.md#the-automatic-continuation)
     - [The partial merge of a stopped `/ai resolve-conflicts`](usage/limits-and-cost.md#the-partial-merge-of-a-stopped-ai-resolve-conflicts)
   - [What it costs](usage/limits-and-cost.md#what-it-costs)
     - [Learning from other repositories](usage/limits-and-cost.md#learning-from-other-repositories)
