@@ -98,12 +98,13 @@ func TestUncoveredACs(t *testing.T) {
 	}
 }
 
-// checksFailingAt is a check runner that fails only on its n-th run.
+// checksFailingAt is a check runner that fails only on its n-th run and the one after, which confirms the
+// failure (#845).
 func checksFailingAt(n int) CheckRunner {
 	calls := 0
 	return func(context.Context, string, string) (string, error) {
 		calls++
-		if calls == n {
+		if calls == n || calls == n+1 {
 			return "--- FAIL: TestExport", errors.New("exit status 1")
 		}
 		return "ok", nil
@@ -381,10 +382,11 @@ func TestACoverageReplyThatBreaksACheckAfterTheLastAttemptFails(t *testing.T) {
 	runner := &stepRunner{steps: []runStep{finished(partial, sess1, 5, 1), finished(partial, sess1, 2, 1), finished(partial, sess1, 2, 1)}}
 	work := &fakeWork{changed: [][]string{{"x.go"}}}
 	// Attempt 1 fails a check, attempt 2 passes with a gap, the Coverage reply fails again: no attempt left.
+	// A failing check runs twice.
 	n := 0
 	checks := func(context.Context, string, string) (string, error) {
 		n++
-		if n == 1 || n == 3 {
+		if n != 3 {
 			return "--- FAIL: TestExport", errors.New("exit status 1")
 		}
 		return "ok", nil

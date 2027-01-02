@@ -166,7 +166,7 @@ func TestEvaluateImplementer(t *testing.T) {
 	if c := *l.Score.Checks; !c.Ran || c.Passed || c.Failed != "make test" {
 		t.Errorf("checks = %+v", c)
 	}
-	if len(checks.dirs) != 2 || filepath.Dir(checks.dirs[0]) != tmp {
+	if len(checks.dirs) != 3 || filepath.Dir(checks.dirs[0]) != tmp { // the failing check runs twice (#845)
 		t.Errorf("checks ran in %v, want the scratch checkout under %s", checks.dirs, tmp)
 	}
 	md := rep.Markdown()
@@ -197,6 +197,34 @@ func TestEvaluateImplementer(t *testing.T) {
 		}
 	}
 	assertEmpty(t, tmp)
+}
+
+// #845 AC-24, FR-17: a check that fails once then passes counts as passed, and the log names it with the
+// ticket.
+func TestEvaluateImplementerCountsAnUnstableCheckAsPassed(t *testing.T) {
+	origin := newImplemented(t)
+	mem, set := implementedTicket(t, "body")
+	opts := implementerOptions(t, mem, set, origin.origin, &editRunner{t: t, files: []string{"a.txt"}}, &checkLog{})
+	ran := 0
+	opts.Service.States.Checks = func(context.Context, string, string) (string, error) {
+		ran++
+		if ran == 2 { // the first run of `make test`
+			return "1 test failed", errors.New("exit status 1")
+		}
+		return "ok", nil
+	}
+	var logs strings.Builder
+	opts.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	rep, err := Evaluate(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := rep.Runs[0].Score; s == nil || !s.Checks.Passed || ran != 3 {
+		t.Errorf("score = %+v after %d runs of the checks, want them passed after 3", s, ran)
+	}
+	if want := `msg="project check settled" issue=1 agent=implementer check="make test"`; !strings.Contains(logs.String(), want) || !strings.Contains(logs.String(), "result=unstable") {
+		t.Errorf("the log misses %s with result=unstable:\n%s", want, logs.String())
+	}
 }
 
 // AC-3, EC-3: a candidate that changes nothing has an overlap of 0, and the checks run on the

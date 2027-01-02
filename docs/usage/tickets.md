@@ -123,7 +123,7 @@ This diagram shows where the Coverage request sits among an implementer's attemp
 flowchart TD
     A[Agent reply] --> B{COMMIT: line?}
     B -- no --> R1[Report retry, counts as an attempt]
-    B -- yes --> C{Project checks pass?}
+    B -- yes --> C{Project checks pass, a failed one at its second run?}
     C -- no --> R2[Check fix, counts as an attempt]
     C -- yes --> D{Ticket defines AC IDs and an AC has no Coverage line?}
     D -- no --> P[Post the report]

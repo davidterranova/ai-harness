@@ -1,6 +1,7 @@
 package nextactions
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -23,6 +24,36 @@ func TestBuildUnfinished(t *testing.T) {
 	}
 	if got := BuildUnfinished(Unfinished{Agent: "implementer", Stop: "x"}); !strings.Contains(got, "the repository has none") {
 		t.Errorf("no check:\n%s", got)
+	}
+}
+
+// #845 FR-16, NFR-3: the results a record can hold, in words; a record of an older engine reads as before, and
+// a result with nothing more to say is written as before.
+func TestTheResultsOfAChecksRecord(t *testing.T) {
+	for record, want := range map[string]string{
+		`{"command":"a","result":"passed"}`:                                     "passed",
+		`{"command":"a","result":"failed"}`:                                     "failed",
+		`{"command":"a","result":"not_completed"}`:                              "not completed",
+		`{"command":"a","result":"passed","unstable":true}`:                     "passed, unstable",
+		`{"command":"a","result":"failed","unconfirmed":"no_time"}`:             "failed, not confirmed (too little time was left before the job deadline to run it again)",
+		`{"command":"a","result":"failed","unconfirmed":"cut"}`:                 "failed, not confirmed (the job deadline cut its second run)",
+		`{"command":"a","result":"failed","unconfirmed":"files_changed"}`:       "failed, not confirmed (the files changed after its first run started, so it was not run again)",
+		`{"command":"a","result":"failed","unconfirmed":"files_unreadable"}`:    "failed, not confirmed (the files could not be compared, so it was not run again)",
+		`{"command":"a","result":"failed","unconfirmed":"from_a_later_engine"}`: "failed, not confirmed (it was not run again)",
+	} {
+		var c CheckResult
+		if err := json.Unmarshal([]byte(record), &c); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Text(); got != want {
+			t.Errorf("%s reads %q, want %q", record, got, want)
+		}
+		if got := BuildUnfinished(Unfinished{Checks: []CheckResult{c}}); !strings.Contains(got, "`a`: "+want+"\n") {
+			t.Errorf("the statement lacks %q:\n%s", want, got)
+		}
+		if got, err := json.Marshal(c); err != nil || string(got) != record {
+			t.Errorf("written as %s, %v; want %s", got, err, record)
+		}
 	}
 }
 

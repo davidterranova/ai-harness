@@ -294,6 +294,12 @@ func (s *Service) replyNext(ctx context.Context, number int64, cmd Command, body
 // the state the run left the ticket in. The description block is brought up to date too, and, once
 // the text that reports the run's cost is posted, the cost section.
 func (s *Service) finishRun(ctx context.Context, ticket, commentID int64, body string) error {
+	return s.finishFitted(ctx, ticket, commentID, func(int) string { return body })
+}
+
+// finishFitted is finishRun with a text that fits what the block leaves of a comment: fit gets that room, in
+// bytes.
+func (s *Service) finishFitted(ctx context.Context, ticket, commentID int64, fit func(room int) string) error {
 	// A claim the sweep rewrote is another run's now: a job whose runner came back too late leaves it
 	// as the sweep wrote it (FR-16). A failed read does not hold the report back.
 	if lost, err := s.claimSwept(ctx, ticket, commentID); err != nil {
@@ -303,7 +309,9 @@ func (s *Service) finishRun(ctx context.Context, ticket, commentID int64, body s
 		return nil
 	}
 	s.syncNext(ctx, ticket)
-	if err := s.T.EditComment(ctx, commentID, nextactions.AppendTo(body, s.nextBlock(ctx, ticket, ticket, false))); err != nil {
+	block := s.nextBlock(ctx, ticket, ticket, false)
+	body := fit(maxCommentBody - len(nextactions.AppendTo("", block)))
+	if err := s.T.EditComment(ctx, commentID, nextactions.AppendTo(body, block)); err != nil {
 		return err
 	}
 	s.afterReport(ctx, ticket, body)

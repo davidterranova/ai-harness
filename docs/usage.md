@@ -63,6 +63,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
     - [A budget by size](usage/limits-and-cost.md#a-budget-by-size)
   - [The usage limit](usage/limits-and-cost.md#the-usage-limit)
   - [The turn limit and retries](usage/limits-and-cost.md#the-turn-limit-and-retries)
+    - [The second run of a failed check](usage/limits-and-cost.md#the-second-run-of-a-failed-check)
     - [The time kept for the checks](usage/limits-and-cost.md#the-time-kept-for-the-checks)
     - [A stalled call](usage/limits-and-cost.md#a-stalled-call)
     - [The job's memory](usage/limits-and-cost.md#the-jobs-memory)
