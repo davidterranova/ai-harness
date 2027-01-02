@@ -42,6 +42,9 @@ func sweptClaim(body string) bool {
 //     the ticket's current stay is run again once (the claim gets the loss marker and ai/working goes);
 //     a command, a run of an earlier stay or a re-run that was lost too fails (ai/failed);
 //   - the age rule: ai/working is older than the maximum age, for a run the status rule does not end.
+//
+// It also completes a hand-over, of a lost run or of one that the next job continues (#841), whose job ended
+// after the comment was marked and before ai/working went.
 type Sweep struct {
 	T   Forge
 	Bot string
@@ -76,6 +79,9 @@ type SweepResult struct {
 	Stale int
 	// LostRerun counts the lost runs handed to a re-run, LostFailed those failed as lost.
 	LostRerun, LostFailed int
+	// Continued counts the runs that the job deadline stopped and that the sweep released for the next job
+	// to continue, as their own job ended before it did.
+	Continued int
 }
 
 // claimState is what the sweep knows of a claim's run.
@@ -170,14 +176,25 @@ func (w Sweep) sweepOne(ctx context.Context, is forge.Issue, now time.Time, maxA
 		}
 	}
 	if len(lost) == 0 {
-		if len(claims) == 0 && w.lostPending(is, comments, entry) {
-			// A reconcile marked the run lost, then stopped before ai/working went (EC-14).
-			if err := w.release(ctx, is.Number); err != nil {
-				return err
+		if last := w.lastRecord(comments, entry); len(claims) == 0 && last != nil {
+			switch {
+			case lostMarker.MatchString(last.Body):
+				// A reconcile marked the run lost, then stopped before ai/working went (EC-14).
+				if err := w.release(ctx, is.Number); err != nil {
+					return err
+				}
+				w.log().Info("lost run handed to a re-run", "issue", is.Number, "outcome", "re-run")
+				res.LostRerun++
+				return nil
+			case toContinue(last.Body):
+				// A job reported the run that the next one continues, then ended before ai/working went (EC-13 of #841).
+				if err := w.release(ctx, is.Number); err != nil {
+					return err
+				}
+				w.log().Info("stopped run handed over: the next job continues it", "issue", is.Number)
+				res.Continued++
+				return nil
 			}
-			w.log().Info("lost run handed to a re-run", "issue", is.Number, "outcome", "re-run")
-			res.LostRerun++
-			return nil
 		}
 		if !aged {
 			return nil
@@ -235,11 +252,11 @@ func linkedRunID(body string) int64 {
 	return id
 }
 
-// lostPending reports whether the latest run record of the ticket's current stay carries the loss
-// marker: a lost run that was not run again yet.
-func (w Sweep) lostPending(is forge.Issue, comments []forge.Comment, entry int64) bool {
+// lastRecord is the latest run record of the ticket's current stay, nil for none. With the loss marker or
+// the mark of a run to continue, that run was not run again yet.
+func (w Sweep) lastRecord(comments []forge.Comment, entry int64) *forge.Comment {
 	if entry < 0 {
-		return false
+		return nil
 	}
 	var last *forge.Comment
 	for i, c := range comments {
@@ -250,7 +267,7 @@ func (w Sweep) lostPending(is forge.Issue, comments []forge.Comment, entry int64
 			last = &comments[i]
 		}
 	}
-	return last != nil && lostMarker.MatchString(last.Body)
+	return last
 }
 
 // failStale is the age rule: the latest claim says the run never reported, and the ticket gets
