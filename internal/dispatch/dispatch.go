@@ -237,6 +237,9 @@ type Service struct {
 	released     map[int64]bool
 	heldCommands []int64
 	heldLogged   map[string]bool
+	// handedOver holds the tickets whose run the job deadline stopped in this job and the next job continues
+	// (handToNextJob): this job starts no agent of their state.
+	handedOver map[int64]bool
 	// trials holds whether each trial merge of this job conflicted, by the pull request and the tip of its
 	// base (autoTrigger.record).
 	trials map[string]bool
