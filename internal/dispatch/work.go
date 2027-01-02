@@ -244,8 +244,9 @@ func staysOf(events []forge.LabelEvent, bot string) []stay {
 }
 
 // due decides whether the state's agent should run now: never yet for this entry (round 1), a
-// retry was asked since the last run, the last run was deferred and the usage limit has reset since,
-// or the last run asked a question and an allowed human has answered since (the next round).
+// retry was asked since the last run, the last run was lost or is to be continued (continuation.go), the
+// last run was deferred and the usage limit has reset since, or the last run asked a question and an
+// allowed human has answered since (the next round).
 func (s *Service) due(ctx context.Context, comments []forge.Comment, agentName string, entry int64) (round int, answer *forge.Comment, err error) {
 	runs := claimRecords(comments, s.Bot, agentName, entry)
 	if len(runs) == 0 {
@@ -259,6 +260,10 @@ func (s *Service) due(ctx context.Context, comments []forge.Comment, agentName s
 	}
 	if lostMarker.MatchString(last.comment.Body) {
 		// The sweep found the last run's job ended without a report (a lost runner): it runs again, once.
+		return last.round + 1, nil, nil
+	}
+	if toContinue(last.comment.Body) {
+		// The job deadline stopped the last run and its work is on the branch: it is continued, once (#841).
 		return last.round + 1, nil, nil
 	}
 	if d, ok := parseDeferral(last.comment); ok && d.kind == deferralState && !d.until.After(s.now()) {
@@ -310,6 +315,9 @@ func (s *Service) runState(ctx context.Context, number int64, timed bool) (bool,
 	defer closeTexts()
 	if s.States == nil || s.Paused {
 		return false, nil
+	}
+	if s.handedOver[number] {
+		return false, nil // a run of this job is continued in the next one, never in this one (#841)
 	}
 	is, err := s.T.GetIssue(ctx, number)
 	if err != nil {

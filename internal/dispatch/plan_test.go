@@ -330,6 +330,13 @@ func TestThePlanAgreesWithTheDispatch(t *testing.T) {
 			}
 			return planState{e.mem, e.svc, 4}
 		}},
+		"AC-27 of #841: a run to continue": {step: stepState, state: func(t *testing.T) planState {
+			e := newContEnv(t)
+			e.stop(t)
+			e.left(50 * time.Minute)()
+			e.runner.reqs, e.runner.steps, e.work.calls = nil, []runStep{finished("NEEDS_INPUT: which target?", sess1, 1, 1)}, 0
+			return planState{e.mem, nextJob(e.svc), 4}
+		}},
 		"AC-4: a deferral past its reset": {step: stepState, state: func(t *testing.T) planState {
 			e := newDeferEnv(t)
 			e.deferUntil(4, at(16, 50))

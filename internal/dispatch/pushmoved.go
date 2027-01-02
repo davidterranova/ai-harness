@@ -6,6 +6,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
 // A run fetches its branch at the start and pushes at the end. When someone pushes to the branch in
@@ -122,6 +123,9 @@ func (r *stateRun) keep(ctx context.Context, branch, sha string, conflicts []str
 func (r *stateRun) failKept(ctx context.Context, err error) error {
 	s, number, k := r.s, r.is.Number, r.kept
 	s.Log.Error("state run failed, its commit is kept", "issue", number, "agent", r.agent.Name, "branch", k.kept, "error", err)
+	if r.work != nil && r.causeOf(err) == usage.CauseJobDeadline {
+		r.logNotContinued("its work is on a branch of its own", "kept", k.kept)
+	}
 	s.setAgentLabel(ctx, number, labelFailed)
 	what := fmt.Sprintf("The branch `%s` moved during the run", k.branch)
 	if len(k.conflicts) > 0 {

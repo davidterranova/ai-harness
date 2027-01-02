@@ -19,8 +19,9 @@ import (
 // When the job deadline, the agent's timeout, a stall or a call refused for lack of time stops an
 // implementer's or a reproducer's state run, the engine keeps its unfinished work (#724): it pushes the
 // changes to the ticket's branch, and an implementer's go into a draft pull request that says they are unfinished. The
-// run still fails, and `/ai retry` continues from the branch. One place does it, saveUnfinished, after the
-// run has failed and before its checkout is discarded (TD-4).
+// run still fails, and the next run continues from the branch: after `/ai retry`, or once by itself after a
+// stop by the job deadline (continuation.go). One place does it, saveUnfinished, after the run has failed and
+// before its checkout is discarded (TD-4).
 
 // saveLimit is how long after the job deadline the save may go on: the rest of JobReserve is for the
 // report, the labels and the card (TD-7).
@@ -499,10 +500,15 @@ func commitStop(stop string, cause error) string {
 func upperFirst(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 
 // failUnfinished reports a run that its time stopped, with what became of its unfinished work, and the
-// record of the work when it is on the ticket's branch.
+// record of the work when it is on the ticket's branch. The ticket gets ai/failed, unless the next job
+// continues the run (continuation): the report is then posted before ai/working goes, so that this job finds
+// the agent due.
 func (r *stateRun) failUnfinished(ctx context.Context, err error, saved *savedWork) error {
 	s, number, name := r.s, r.is.Number, r.agent.Name
-	s.setAgentLabel(ctx, number, labelFailed)
+	again, note := r.continuation(ctx, err, saved)
+	if !again {
+		s.setAgentLabel(ctx, number, labelFailed)
+	}
 	var (
 		b  strings.Builder
 		jd *jobDeadlineError
@@ -528,7 +534,14 @@ func (r *stateRun) failUnfinished(ctx context.Context, err error, saved *savedWo
 		b.WriteString("\n\n> ⚠️ " + n)
 	}
 	b.WriteString(r.baseReport(false))
-	fmt.Fprintf(&b, "\n\n[Run log](%s). Comment `/ai retry` %s.", s.RunURL, next)
+	if note != "" {
+		b.WriteString("\n\n" + note)
+	}
+	if again {
+		fmt.Fprintf(&b, "\n\n🔁 The engine continues this run once by itself, from that work, in a new job: no command is needed. [Run log](%s).", s.RunURL)
+	} else {
+		fmt.Fprintf(&b, "\n\n[Run log](%s). Comment `/ai retry` %s.", s.RunURL, next)
+	}
 	if ci := r.ciStopped(); ci != "" && !saved.ciHandedOver {
 		b.WriteString("\n\n" + ci)
 	}
@@ -545,7 +558,18 @@ func (r *stateRun) failUnfinished(ctx context.Context, err error, saved *savedWo
 		}
 		b.WriteString("\n" + line)
 	}
-	return s.finishRun(ctx, number, r.claim.ID, b.String())
+	if jd != nil && len(r.resumeGate().calls) == 0 {
+		b.WriteString("\n" + noCallMark)
+	}
+	if !again {
+		return s.finishRun(ctx, number, r.claim.ID, b.String())
+	}
+	b.WriteString("\n" + continueMark)
+	if err := s.finishRun(ctx, number, r.claim.ID, b.String()); err != nil {
+		return err // ai/working stays: the sweep finds the run lost, and starts it again
+	}
+	r.handToNextJob(ctx)
+	return nil
 }
 
 // savedLine names the branch, and the pull request if any, that hold the unfinished work.
