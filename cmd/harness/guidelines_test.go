@@ -150,9 +150,9 @@ func TestTheRetroReadsTheGuidelinesOfTheCheckout(t *testing.T) {
 				repo: digest.Repo{Name: "o/r", Problems: []digest.Problem{{Texts: []string{"no shell"}, Runs: []digest.ProblemRun{{Place: stats.Place{Number: 3, Comment: 1}}}}}},
 				body: "the digest", digest: 7, to: time.Now(), serverURL: "https://git", stdout: io.Discard,
 				plan: func() ([]byte, error) { return []byte("## Overview\n"), nil },
-				load: func() (agent.Config, agent.Runner, error) {
+				load: func() (agent.Config, func() agent.Runner, error) {
 					agents, err := retroAgents(harnessDir, project.Config{})
-					return agents, runner, err
+					return agents, func() agent.Runner { return runner }, err
 				},
 			}
 			if err := st.run(t.Context()); err != nil {

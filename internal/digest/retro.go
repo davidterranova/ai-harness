@@ -86,13 +86,8 @@ func ClosedSince(ctx context.Context, src Source, to time.Time) ([]forge.Issue, 
 // rendered, closed the issues ClosedSince lists, overview the plan's Overview section and note why it is
 // missing. serverURL links the runs and comments.
 func RetroInput(r Repo, rendered string, closed []forge.Issue, overview, note, serverURL string) dispatch.RetroInput {
-	in := dispatch.RetroInput{Repo: r.Name, Digest: rendered, Overview: overview, OverviewNote: note}
-	for _, f := range r.Failures {
-		in.Runs = append(in.Runs, dispatch.RetroRun{
-			Ticket: f.Ticket, Agent: f.Run.Agent, Deferred: f.Run.Deferred, Cause: string(f.Run.Cause),
-			FirstLine: f.FirstLine, Link: f.Run.Place.Link(serverURL, r.Name),
-		})
-	}
+	in := dispatch.RetroInput{Repo: r.Name, Digest: rendered, Overview: overview, OverviewNote: note,
+		Runs: retroRuns(r.Failures, r.Name, serverURL), Fixes: retroFixes(r.Fixes, r.Name, serverURL)}
 	if r.CausesErr != nil {
 		in.CausesNote = "The list of known causes could not be read, so every problem line is listed by its exact text: " + oneLine(r.CausesErr.Error())
 	}
@@ -107,13 +102,6 @@ func RetroInput(r Repo, rendered string, closed []forge.Issue, overview, note, s
 		}
 		in.Causes = append(in.Causes, dispatch.RetroCause{Name: p.Cause, State: p.StateText(), Texts: p.Texts, Links: links})
 	}
-	for _, c := range r.Fixes {
-		_, args, _ := dispatch.ParseCommand(c.Body)
-		in.Fixes = append(in.Fixes, dispatch.RetroFix{
-			Ticket: c.Number, Author: c.Author, Text: args,
-			Link: stats.Place{Number: c.Number, Comment: c.ID}.Link(serverURL, r.Name),
-		})
-	}
 	for _, is := range r.Open {
 		in.Issues = append(in.Issues, dispatch.RetroIssue{Number: is.Number, Title: is.Title, Open: true})
 	}
@@ -121,6 +109,50 @@ func RetroInput(r Repo, rendered string, closed []forge.Issue, overview, note, s
 		in.Issues = append(in.Issues, dispatch.RetroIssue{Number: is.Number, Title: is.Title})
 	}
 	return in
+}
+
+// retroRuns are the failed and deferred runs of repository repo as the retro's task takes them.
+func retroRuns(failures []Failure, repo, serverURL string) []dispatch.RetroRun {
+	var out []dispatch.RetroRun
+	for _, f := range failures {
+		out = append(out, dispatch.RetroRun{
+			Ticket: f.Ticket, Agent: f.Run.Agent, Deferred: f.Run.Deferred, Cause: string(f.Run.Cause),
+			FirstLine: f.FirstLine, Link: f.Run.Place.Link(serverURL, repo), Engine: f.Run.Engine,
+		})
+	}
+	return out
+}
+
+// retroFixes are the `/ai fix` comments of repository repo as the retro's task takes them.
+func retroFixes(comments []forge.Comment, repo, serverURL string) []dispatch.RetroFix {
+	var out []dispatch.RetroFix
+	for _, c := range comments {
+		_, args, _ := dispatch.ParseCommand(c.Body)
+		out = append(out, dispatch.RetroFix{
+			Ticket: c.Number, Author: c.Author, Text: args,
+			Link: stats.Place{Number: c.Number, Comment: c.ID}.Link(serverURL, repo),
+		})
+	}
+	return out
+}
+
+// retroSource is the evidence of source name as the retro's task takes it, with each `PROBLEM:` line of
+// each run (#840, FR-7).
+func retroSource(name string, runs []Failure, fixes []forge.Comment, problems []Problem, serverURL string) dispatch.RetroSource {
+	out := dispatch.RetroSource{Name: name, Runs: retroRuns(runs, name, serverURL), Fixes: retroFixes(fixes, name, serverURL)}
+	for _, p := range problems {
+		row := dispatch.RetroSourceProblem{Runs: len(p.Runs)}
+		if p.State != ProblemUnknown {
+			row.Cause, row.State = p.Cause, p.StateText()
+		}
+		for _, run := range p.Runs {
+			for _, text := range run.Texts {
+				row.Lines = append(row.Lines, dispatch.RetroLine{Text: text, Link: run.Place.Link(serverURL, name), Engine: run.Engine})
+			}
+		}
+		out.Problems = append(out.Problems, row)
+	}
+	return out
 }
 
 // PlanFile is the plan whose Overview the retro reads, relative to the checkout.

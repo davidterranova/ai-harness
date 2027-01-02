@@ -4,6 +4,9 @@
 # this repository only: ai-harness keeps no registry of the repositories that use it (Inc 10).
 # After it, the read-only `retro` agent (#435) proposes at most one harness change, which the engine
 # opens as an issue, or notes on the digest why it proposed none.
+# The retro also learns from the sources (#840): the repositories the operator lists in the Actions
+# variable HARNESS_LEARN_REPOS (owner/name, separated by commas), read with the bot's token and never
+# written to. The list is never committed; without the variable, the retro reads this repository only.
 name: digest
 on:
   schedule:
@@ -34,6 +37,7 @@ jobs:
       # A --budget counts only when an allowed user gave it, as in the budget check (FR-22, FR-26).
       HARNESS_ALLOWED_USERS: ${{ vars.HARNESS_ALLOWED_USERS }}
       HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}   # "true" skips the retro (kill switch)
+      HARNESS_LEARN_REPOS: ${{ vars.HARNESS_LEARN_REPOS }}   # the sources of the retro; empty for none
     steps:
       - name: Check out the repository
         # The token goes in a one-off header, so it is not written to .git/config where the agent

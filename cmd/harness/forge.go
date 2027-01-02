@@ -7,6 +7,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge/gitea"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge/github"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/stats"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -38,6 +39,19 @@ func openForge(cfg forge.Config) (forge.Forge, error) {
 	default:
 		return nil, fmt.Errorf("forge %q is not supported", cfg.Kind)
 	}
+}
+
+// readOnly is a repository that can only be read, by the methods of stats.Source: the client inside is out
+// of reach, so no type assertion gives its writes back (#840, NFR-2).
+type readOnly struct{ stats.Source }
+
+// openSource opens another repository of cfg's platform, with the same credentials, to read it only.
+func openSource(cfg forge.Config, repo string) (stats.Source, error) {
+	f, err := openForge(cfg.ForRepo(repo))
+	if err != nil {
+		return nil, err
+	}
+	return readOnly{f}, nil
 }
 
 // openAdmin is openForge with the administration onboarding and upgrade need, as the operator. On
