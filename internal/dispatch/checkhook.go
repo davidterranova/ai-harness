@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 )
 
 // CheckTimeout bounds one project check, in the engine's check step and in the Stop hook.
@@ -39,15 +42,17 @@ type hookInput struct {
 //   - with MaxHookBlocks blocks in the state, it allows, running nothing (FR-9);
 //   - a last message with a NEEDS_INPUT: line is allowed, running nothing (FR-8);
 //   - from the call's end less a minute on, it allows, running nothing (FR-12);
-//   - checks mode: it runs cfg's checks in cfg.Dir, in order, and blocks at the first that fails with
-//     the retry task of the engine (FixTask) (FR-5, FR-6);
+//   - checks mode: it runs cfg's checks in cfg.Dir, in order, a failed one a second time by the rule of the
+//     engine's own passes (checkRule, #847), and blocks at the first that fails with the retry task of the
+//     engine (fixTaskFor) (FR-5, FR-6);
 //   - test mode: it runs the `TEST:` line's command and allows only when it ran and failed; it blocks
 //     with the engine's follow-up when there is no line, the command did not run, or it passes (FR-7).
 //
 // A check or a test the context, the per-check limit or the call's end stopped decides nothing: the
-// stop is allowed. Each block adds one to the state. An error (unreadable state, unparsable input)
-// means the hook could not do its work: the caller allows the stop (FR-14).
-func CheckHook(ctx context.Context, cfg agent.HookConfig, input []byte, run CheckRunner, now func() time.Time) (HookDecision, error) {
+// stop is allowed. Each block adds one to the state, which also names the unstable checks for the engine
+// (ReadStopHook). tree is a hash of the files that the engine would commit. An error (unreadable state,
+// unparsable input) means the hook could not do its work: the caller allows the stop (FR-14).
+func CheckHook(ctx context.Context, cfg agent.HookConfig, input []byte, run CheckRunner, tree func(context.Context) (string, error), now func() time.Time) (HookDecision, error) {
 	st, err := agent.ReadHookState(cfg.State)
 	if err != nil {
 		return HookDecision{}, err
@@ -74,8 +79,8 @@ func CheckHook(ctx context.Context, cfg agent.HookConfig, input []byte, run Chec
 	var reason, label string
 	if cfg.Mode == agent.HookTest {
 		reason, label = hookTest(ctx, cfg.Dir, last, run)
-	} else {
-		reason, label = hookChecks(ctx, cfg, run)
+	} else if reason, label, err = hookChecks(ctx, cfg, &st, run, tree, now); err != nil {
+		return HookDecision{}, err
 	}
 	if reason == "" {
 		return HookDecision{}, nil
@@ -88,19 +93,97 @@ func CheckHook(ctx context.Context, cfg agent.HookConfig, input []byte, run Chec
 	return HookDecision{Block: true, Reason: reason}, nil
 }
 
-// hookChecks runs the checks of cfg and returns the reason and the label of a block, both "" when every
-// check passes or one was stopped before its verdict.
-func hookChecks(ctx context.Context, cfg agent.HookConfig, run CheckRunner) (reason, label string) {
+// hookChecks runs the checks of cfg, each settled by checkRule, and returns the reason and the label of a
+// block, both "" when every check passes or a run of one, the second included, was stopped before its
+// verdict. It writes an unstable check to the state st before the next check, which the call's end may cut.
+func hookChecks(ctx context.Context, cfg agent.HookConfig, st *agent.HookOutcome, run CheckRunner, tree func(context.Context) (string, error), now func() time.Time) (reason, label string, err error) {
+	rule := checkRule{
+		run: func(ctx context.Context, command string) (string, error) {
+			out, stopped, err := runBounded(ctx, cfg.Dir, command, run)
+			if stopped {
+				return "", &jobDeadlineError{}
+			}
+			return neutralise(out), err
+		},
+		tree: tree,
+		left: func() (time.Duration, bool) {
+			return cfg.CallEnd.Add(-hookMargin).Sub(now()), !cfg.CallEnd.IsZero()
+		},
+		now: now,
+		// The hook has no job log: the engine's `stop hook` entry names its unstable checks.
+		log: slog.New(slog.DiscardHandler),
+	}
 	for _, c := range cfg.Checks {
-		out, stopped, err := runBounded(ctx, cfg.Dir, c, run)
-		if stopped {
-			return "", ""
+		outcomes, _, cut := rule.settle(ctx, []string{c})
+		if cut != nil {
+			return "", "", nil
 		}
-		if err != nil {
-			return FixTask(c, out+"\n"+err.Error()), fmt.Sprintf("check `%s` failed", c)
+		o := outcomes[0]
+		if o.Unstable {
+			st.AddUnstable(agent.UnstableCheck{Check: c, Output: endOfFailure(o)})
+			if err := agent.WriteHookState(cfg.State, *st); err != nil {
+				return "", "", err
+			}
+		}
+		if o.Result != nextactions.CheckFailed {
+			continue
+		}
+		label = fmt.Sprintf("check `%s` failed", c)
+		switch {
+		case o.Unconfirmed == nextactions.UnconfirmedCut, o.Unconfirmed == nextactions.UnconfirmedUnread && ctx.Err() != nil:
+			return "", "", nil // the call's end cut the second run, or the look at the files before it
+		case o.Unconfirmed != "":
+			label += ", not confirmed"
+		}
+		return fixTaskFor(o, hookUnconfirmedReason(o.Unconfirmed)), label, nil
+	}
+	return "", "", nil
+}
+
+// hookUnconfirmedReason is nextactions.UnconfirmedReason for the Stop hook, whose time ends with the call, not
+// with the job.
+func hookUnconfirmedReason(code string) string {
+	if code == nextactions.UnconfirmedNoTime {
+		return "too little time was left before the end of this call to run it again"
+	}
+	return nextactions.UnconfirmedReason(code)
+}
+
+// endOfFailure is the end of the output of the failure of o, at most checkOutputLimit characters, with "…"
+// first when it began earlier.
+func endOfFailure(o checkOutcome) string {
+	failure := strings.TrimSpace(o.failure())
+	if _, cut := lastRunes(failure, checkOutputLimit); !cut {
+		return failure
+	}
+	end, _ := lastRunes(failure, checkOutputLimit-1)
+	return "…" + end
+}
+
+// ReadStopHook logs what the Stop hook of a call of agentName for the ticket issue did, h, and returns the
+// unstable checks it found; nothing for a call without a hook. The state comes from outside the engine's
+// process: only project checks count, and their outputs are neutralised. A state that could not be read gives
+// a warning only, as it says nothing (#847, EC-9).
+func (s *Service) ReadStopHook(issue int64, agentName string, h *agent.HookOutcome) []agent.UnstableCheck {
+	if h == nil {
+		return nil
+	}
+	if h.Unread != nil {
+		s.Log.Warn("stop hook state not read: its blocks and its unstable checks are unknown", "issue", issue, "agent", agentName, "error", h.Unread)
+		return nil
+	}
+	var found agent.HookOutcome
+	var names []string
+	for _, u := range h.Unstable {
+		if s.States != nil && slices.Contains(s.States.Project.Checks, u.Check) {
+			found.AddUnstable(agent.UnstableCheck{Check: u.Check, Output: neutralise(u.Output)})
 		}
 	}
-	return "", ""
+	for _, u := range found.Unstable {
+		names = append(names, u.Check)
+	}
+	s.Log.Info("stop hook", "issue", issue, "agent", agentName, "blocks", h.Blocks, "reasons", h.Reasons, "unstable", names)
+	return found.Unstable
 }
 
 // hookTest runs the `TEST:` command of the last message and returns the reason and the label of a

@@ -227,6 +227,34 @@ func TestEvaluateImplementerCountsAnUnstableCheckAsPassed(t *testing.T) {
 	}
 }
 
+// #847 NFR-4, EC-9: the eval's log names the checks that the candidate's Stop hook found unstable, and warns
+// when the hook's state could not be read.
+func TestTheEvalLogsTheStopHook(t *testing.T) {
+	for name, tt := range map[string]struct {
+		hook agent.HookOutcome
+		want string
+	}{
+		"unstable checks": {agent.HookOutcome{Blocks: 1, Unstable: []agent.UnstableCheck{{Check: "make test", Output: "FAIL"}, {Check: "no check"}}},
+			`level=INFO msg="stop hook" issue=1 agent=implementer blocks=1 reasons=[] unstable="[make test]"`},
+		"a state not read": {agent.HookOutcome{Unread: errors.New("no state")},
+			`level=WARN msg="stop hook state not read: its blocks and its unstable checks are unknown" issue=1 agent=implementer error="no state"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			origin := newImplemented(t)
+			mem, set := implementedTicket(t, "body")
+			opts := implementerOptions(t, mem, set, origin.origin, &editRunner{t: t, files: []string{"a.txt"}, result: agent.Result{StopHook: &tt.hook}}, &checkLog{})
+			var logs strings.Builder
+			opts.Log = slog.New(slog.NewTextHandler(&logs, nil))
+			if _, err := Evaluate(context.Background(), opts); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(logs.String(), tt.want) {
+				t.Errorf("the log misses %s:\n%s", tt.want, logs.String())
+			}
+		})
+	}
+}
+
 // AC-3, EC-3: a candidate that changes nothing has an overlap of 0, and the checks run on the
 // unchanged tree.
 func TestEvaluateImplementerWithNoChange(t *testing.T) {

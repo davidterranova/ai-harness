@@ -56,13 +56,7 @@ func (g *resumeGate) noteChecks(outcomes []checkOutcome) {
 	}
 	for _, o := range outcomes {
 		if o.Unstable {
-			output, more := lastRunes(strings.TrimSpace(o.failure()), checkOutputLimit)
-			c := unstableCheck{o.Command, output, more}
-			if i := slices.IndexFunc(g.notes.unstable, func(u unstableCheck) bool { return u.command == c.command }); i >= 0 {
-				g.notes.unstable[i] = c
-			} else {
-				g.notes.unstable = append(g.notes.unstable, c)
-			}
+			g.noteUnstable(o.Command, o.failure())
 		}
 		if o.Unconfirmed != "" {
 			c := unconfirmedCheck{o.Command, o.Unconfirmed}
@@ -72,6 +66,17 @@ func (g *resumeGate) noteChecks(outcomes []checkOutcome) {
 				g.notes.unconfirmed = append(g.notes.unconfirmed, c)
 			}
 		}
+	}
+}
+
+// noteUnstable adds the unstable check command, with the output of its failure, to the notes of the gate's run.
+func (g *resumeGate) noteUnstable(command, failure string) {
+	output, more := lastRunes(strings.TrimSpace(failure), checkOutputLimit)
+	c := unstableCheck{command, output, more}
+	if i := slices.IndexFunc(g.notes.unstable, func(u unstableCheck) bool { return u.command == c.command }); i >= 0 {
+		g.notes.unstable[i] = c
+	} else {
+		g.notes.unstable = append(g.notes.unstable, c)
 	}
 }
 
