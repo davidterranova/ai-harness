@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -212,6 +214,61 @@ func TestCheckHookRunsChecksWithoutSecrets(t *testing.T) {
 	st, err := agent.ReadHookState(state)
 	if err != nil || st.Blocks != 1 {
 		t.Errorf("state = %+v, %v; want 1 block", st, err)
+	}
+}
+
+// #847 AC-13, NFR-2: in a real repository, a check that fails once then passes allows the stop and is in the
+// state. Both runs go through the sandbox, git gets no credentials, and its copy of the index never lies in
+// the process's TMPDIR, where the agent can write.
+func TestCheckHookRunsAFailedCheckAgain(t *testing.T) {
+	setSecrets(t)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	callTmp, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
+	checkout := gitCheckout(t)
+	wrapper := writeScript(t, "git", `echo "index=$GIT_INDEX_FILE args=$*" >> '`+calls+"'\nexec '"+git+"' \"$@\"\n")
+	sb, _ := testSandbox(t)
+	flaky := "test -e .git/ran || { touch .git/ran; echo FAIL; exit 1; }"
+	config, state := writeHookConfigWith(t, agent.HookChecks, []string{flaky}, time.Now().Add(time.Hour), sb.hookSandbox())
+	cfg, err := agent.ReadHookConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Dir = checkout
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// git reads the index before the first run, so the repository needs one.
+	gitIn(t, checkout, "read-tree", "HEAD")
+	t.Setenv("PATH", filepath.Dir(wrapper)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TMPDIR", callTmp)
+
+	var stdout, stderr bytes.Buffer
+	if err := runCheckHook(context.Background(), []string{"--config", config}, strings.NewReader(stopEvent("COMMIT: x")), &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want the stop allowed", stdout.String())
+	}
+	st, err := agent.ReadHookState(state)
+	if want := []agent.UnstableCheck{{Check: flaky, Output: "FAIL\n\nexit status 1"}}; err != nil || st.Blocks != 0 || !slices.Equal(st.Unstable, want) {
+		t.Errorf("state = %+v, %v; want no block and %+v", st, err, want)
+	}
+	log, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(log); !strings.Contains(s, "index="+sb.RunDir) || strings.Contains(s, callTmp) || strings.Contains(s, "extraHeader") || strings.Contains(s, "secret-") {
+		t.Errorf("git ran as\n%s\nwant its index under %s and no credentials", s, sb.RunDir)
+	}
+	if got := os.Getenv("TMPDIR"); got != callTmp {
+		t.Errorf("TMPDIR = %s after the hook, want it restored", got)
 	}
 }
 

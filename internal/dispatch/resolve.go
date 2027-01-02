@@ -637,7 +637,13 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 			}
 		}
 	}
-	return rr.end(ctx, resolveResolved, rr.report(sha, out, other, note))
+	e := rr.report(sha, out, other, note)
+	if !rr.own { // else the report is on the pull request itself, and names the unstable checks there
+		if n := r.nameUnstable(ctx, rr.pr); n != "" {
+			e.CI += fmt.Sprintf("\n> ⚠️ %s\n", n)
+		}
+	}
+	return rr.endWith(ctx, resolveResolved, e)
 }
 
 // resolveTask is the agent's prompt: the merge, and nothing else (FR-9). open are the files to resolve,
@@ -684,7 +690,7 @@ func resolutions(report string, conflicts []string) (map[string]string, string) 
 }
 
 // report is the text of a resolved merge (FR-12).
-func (rr *resolveRun) report(sha string, out attemptOutcome, other []string, ciNote string) string {
+func (rr *resolveRun) report(sha string, out attemptOutcome, other []string, ciNote string) runEnding {
 	r, s := rr.run, rr.run.s
 	var b strings.Builder
 	fmt.Fprintf(&b, "✅ **Merged `%s` into `%s`** (pull request #%d) in `%s`, with the conflicts resolved by the `%s` agent.%s\n\n",
@@ -743,7 +749,7 @@ func (rr *resolveRun) report(sha string, out attemptOutcome, other []string, ciN
 	if ciNote != "" { // it may hold the CI handoff section, which stays whole after "Full report" (FR-17)
 		v.CI = fmt.Sprintf("\n> ⚠️ %s\n", ciNote)
 	}
-	return foldReport(v, reportLimit)
+	return runEnding{reportView: v, fold: true}
 }
 
 // asked ends a run whose agent asked a question (EC-13): the command has no question round, so the
@@ -757,8 +763,12 @@ func (rr *resolveRun) asked(ctx context.Context, q agentQuestion) error {
 	if !rr.own {
 		held = " Until the conflicts are resolved, no review starts by itself."
 	}
-	return rr.end(ctx, resolveQuestion, fmt.Sprintf("❓ **The `%s` agent asked a question** instead of resolving the conflicts of the merge of `%s` into `%s` (in %s). Nothing was pushed: `%s` is as it was.\n\n%s\n\nTo go on, post `/ai resolve-conflicts <your answer>`: the text after the command reaches the agent as guidance.%s",
-		rr.run.agent.Name, rr.pr.Base, rr.pr.Head, quoteAll(rr.conflicts), rr.pr.Head, text, held))
+	return rr.endWith(ctx, resolveQuestion, runEnding{reportView: reportView{
+		Lead: fmt.Sprintf("❓ **The `%s` agent asked a question** instead of resolving the conflicts of the merge of `%s` into `%s` (in %s). Nothing was pushed: `%s` is as it was.\n\n",
+			rr.run.agent.Name, rr.pr.Base, rr.pr.Head, quoteAll(rr.conflicts), rr.pr.Head),
+		Full: text,
+		CI:   "\n\nTo go on, post `/ai resolve-conflicts <your answer>`: the text after the command reaches the agent as guidance." + held,
+	}})
 }
 
 // failRun ends a run the agent's loop or the push ended with an error.
@@ -827,15 +837,24 @@ func (rr *resolveRun) deferRun(ctx context.Context, lim *agent.UsageLimitError) 
 		s.Log.Error("cannot reset the working tree after /ai resolve-conflicts", "issue", n, "error", err)
 	}
 	s.Log.Warn("resolve-conflicts", rr.logAttrs("branch", rr.pr.Head, "base", rr.pr.Base, "conflicts", rr.conflicts, "outcome", "deferred")...)
-	body := s.deferralBody(r.agent.Name, lim) + fmt.Sprintf("\n\nNothing was pushed: `%s` is as it was.", rr.pr.Head)
+	e := runEnding{reportView: reportView{Full: s.deferralBody(r.agent.Name, lim) + fmt.Sprintf("\n\nNothing was pushed: `%s` is as it was.", rr.pr.Head)}}
 	if len(r.ci) > 0 {
-		body += "\n\n" + rr.ciSection("The command stopped before it pushed, so they are kept here", fmt.Sprintf("on the branch `%s`", rr.pr.Head))
+		e.CI = "\n\n" + rr.ciSection("The command stopped before it pushed, so they are kept here", fmt.Sprintf("on the branch `%s`", rr.pr.Head))
 	}
 	if limitSpent(lim, r.spent) {
-		body += "\n\n" + r.deferredClosing(lim.ResetAt)
+		e.Tail = "\n\n" + r.deferredClosing(lim.ResetAt)
 	}
 	s.deferTicket(ctx, n, lim)
-	return s.finishRun(ctx, n, r.claim.ID, replyBody(rr.cmd, body)+"\n"+commandDeferralMarker(lim, rr.cmd, entry, rr.label))
+	return s.finishFitted(ctx, n, r.claim.ID, rr.reply(e, "\n"+commandDeferralMarker(lim, rr.cmd, entry, rr.label)))
+}
+
+// reply is the command's reply with the comment e, which names the run's unstable checks and unconfirmed
+// failures, and the hidden lines after: fitted to a room in bytes.
+func (rr *resolveRun) reply(e runEnding, after string) func(room int) string {
+	around := len(replyBody(rr.cmd, "")) + len(after)
+	return func(room int) string {
+		return replyBody(rr.cmd, e.with(rr.run.gate.checkNotes(), room-around)) + after
+	}
 }
 
 // refused ends a run whose push the platform refused (EC-10): protection, or on GitHub a workflow
@@ -856,9 +875,14 @@ func (rr *resolveRun) fail(ctx context.Context, err error) error {
 		oneLine(err.Error()), rr.pr.Head, rr.run.s.RunURL, rr.pr.Base, rr.pr.Head))
 }
 
-// end is every ending once the command started: it discards the tree, logs the outcome, puts the
-// ticket's ai/* label back and writes the report on the ticket (FR-16, FR-27).
+// end is endWith for a comment that is one text.
 func (rr *resolveRun) end(ctx context.Context, outcome, text string) error {
+	return rr.endWith(ctx, outcome, runEnding{reportView: reportView{Full: text}})
+}
+
+// endWith is every ending once the command started: it discards the tree, logs the outcome, puts the
+// ticket's ai/* label back and writes the report on the ticket (FR-16, FR-27).
+func (rr *resolveRun) endWith(ctx context.Context, outcome string, e runEnding) error {
 	r, s, n := rr.run, rr.run.s, rr.run.is.Number
 	if err := s.States.Work.Discard(ctx); err != nil {
 		s.Log.Error("cannot reset the working tree after /ai resolve-conflicts", rr.logAttrs("error", err)...)
@@ -870,48 +894,48 @@ func (rr *resolveRun) end(ctx context.Context, outcome, text string) error {
 	}
 	s.Log.Log(ctx, level, "resolve-conflicts", rr.logAttrs("branch", rr.pr.Head, "base", rr.pr.Base, "conflicts", rr.conflicts, "outcome", outcome)...)
 	s.setAgentLabel(ctx, n, rr.label)
-	body := text
+	// After the text, and never cut: the note on earlier work and the CI changes, then the footer.
 	if note := rr.earlierNote(outcome); note != "" {
-		body += "\n\n" + note
+		e.Tail += "\n\n" + note
 	}
 	if !ok && len(r.ci) > 0 {
-		body += "\n\n" + rr.ciSection("The command stopped before it pushed, so they are kept here", fmt.Sprintf("on the branch `%s`", rr.pr.Head))
+		e.Tail += "\n\n" + rr.ciSection("The command stopped before it pushed, so they are kept here", fmt.Sprintf("on the branch `%s`", rr.pr.Head))
 	}
 	if rr.ranAgent {
 		if outcome == resolveFailed {
-			body += "\n\n" + r.failedClosing(rr.err)
+			e.Tail += "\n\n" + r.failedClosing(rr.err)
 		} else {
-			body += "\n\n" + r.closing(usage.OK)
+			e.Tail += "\n\n" + r.closing(usage.OK)
 		}
 	}
-	reply := replyBody(rr.cmd, body)
+	after := ""
 	if rr.partial != nil {
 		if line, err := rr.partial.line(); err != nil { // the report still goes out
 			s.Log.Error("the next run cannot continue from this one", rr.logAttrs("error", err)...)
 		} else {
-			reply += "\n" + line
+			after += "\n" + line
 		}
 	}
 	if rr.own {
-		return s.finishOwn(ctx, n, r.claim.ID, reply)
+		return s.finishOwn(ctx, n, r.claim.ID, rr.reply(e, after)(maxCommentBody))
 	}
 	if ok && rr.pushed != "" {
-		reply += "\n" + headRecordLine(n, rr.pushed, headByResolve)
+		after += "\n" + headRecordLine(n, rr.pushed, headByResolve)
 	}
 	if outcome == resolveUpToDate {
-		reply += "\n" + fmt.Sprintf(resolveOverFmt, rr.pr.Number)
+		after += "\n" + fmt.Sprintf(resolveOverFmt, rr.pr.Number)
 	}
 	if outcome == resolveQuestion {
-		reply += "\n" + fmt.Sprintf(resolveQuestionFmt, rr.pr.Number, strings.ToLower(rr.conflicted), strings.ToLower(rr.baseTip))
+		after += "\n" + fmt.Sprintf(resolveQuestionFmt, rr.pr.Number, strings.ToLower(rr.conflicted), strings.ToLower(rr.baseTip))
 		// The label needs/you and the block that finishRun builds read whether the reviewer waits from the
 		// ticket's comments, so the report holds the mark before. finishRun reports a claim it cannot check.
 		if lost, err := s.claimSwept(ctx, n, r.claim.ID); err == nil && !lost {
-			if err := s.T.EditComment(ctx, r.claim.ID, reply); err != nil {
+			if err := s.T.EditComment(ctx, r.claim.ID, rr.reply(e, after)(maxCommentBody)); err != nil {
 				return fmt.Errorf("record the question of /ai resolve-conflicts on #%d: %w", n, err)
 			}
 		}
 	}
-	return s.finishRun(ctx, n, r.claim.ID, reply)
+	return s.finishFitted(ctx, n, r.claim.ID, rr.reply(e, after))
 }
 
 // finishOwn replaces the claim of a run on a pull request linked to no ticket with its report: there

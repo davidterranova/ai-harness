@@ -80,10 +80,10 @@ func TestACheckCutByTheDeadlineLeavesADraftWithTheWork(t *testing.T) {
 	mustContain(t, "log", e.logs.String(), `msg="unfinished work kept" issue=4 agent=implementer branch=`+implementerBranch+" cause=job_deadline pull=900")
 }
 
-// #724 AC-3, FR-4, TD-6: an implementer stopped by its own timeout has every check run once, past the
-// one that fails, and its work is pushed.
+// #724 AC-3, FR-4, TD-6: an implementer stopped by its own timeout has every check run, past the one that
+// fails, then the failed one again (#845 FR-16), and its work is pushed.
 func TestATimedOutImplementersWorkIsCheckedOnceAndPushed(t *testing.T) {
-	e := newReserveEnv(t, []string{"a", "b"}, checkRun{time.Minute, errCheck}, checkRun{time.Minute, nil})
+	e := newReserveEnv(t, []string{"a", "b"}, checkRun{time.Minute, errCheck}, checkRun{time.Minute, nil}, checkRun{time.Minute, errCheck})
 	report := e.run(t, timedOut(e.left(9*time.Minute)))
 	if len(e.work.pushed) != 1 || len(e.mem.Pulls) != 1 || len(e.runner.reqs) != 1 {
 		t.Fatalf("pushed %v, %d pull requests, %d calls:\n%s", e.work.pushed, len(e.mem.Pulls), len(e.runner.reqs), report)
@@ -102,7 +102,7 @@ func TestATimedOutImplementersWorkIsCheckedOnceAndPushed(t *testing.T) {
 // #724 FR-4, TD-6: a call stopped after a failed check step has the checks run again, so the results are
 // those of the tree that is pushed.
 func TestACallStoppedAfterACheckStepHasItsWorkCheckedAgain(t *testing.T) {
-	e := newReserveEnv(t, []string{"a"}, checkRun{time.Minute, errCheck}, checkRun{time.Minute, nil})
+	e := newReserveEnv(t, []string{"a"}, append(twice(time.Minute, errCheck), checkRun{time.Minute, nil})...)
 	report := e.run(t, ending(finished(implementerReport, sess1, 3, 1), e.left(48*time.Minute)), timedOut(e.left(7*time.Minute)))
 	if len(e.runner.reqs) != 2 || len(e.work.pushed) != 1 || len(e.mem.Pulls) != 1 {
 		t.Fatalf("%d calls, pushed %v, %d pull requests:\n%s", len(e.runner.reqs), e.work.pushed, len(e.mem.Pulls), report)
@@ -148,7 +148,7 @@ func TestAStopDuringTheFinalChecksKeepsNothing(t *testing.T) {
 // #724 A-9: the agent's report gives the commit message, without its PR_DESCRIPTION: block, whose closing
 // keyword would stay in the branch's history.
 func TestTheUnfinishedCommitLeavesOutTheNewDescription(t *testing.T) {
-	e := newReserveEnv(t, []string{"a"}, checkRun{3 * time.Minute, errCheck})
+	e := newReserveEnv(t, []string{"a"}, twice(3*time.Minute, errCheck)...)
 	e.work.resumed = true
 	if _, err := e.mem.CreatePullRequest(context.Background(), forge.PullRequest{Head: implementerBranch, Base: "main", Title: "feat: x", Body: "Closes #4"}); err != nil {
 		t.Fatal(err)
@@ -195,12 +195,12 @@ func TestARefusedCallKeepsTheWork(t *testing.T) {
 		cause usage.Cause
 		want  string
 	}{
-		"AC-13: the check retry": {[]checkRun{{3 * time.Minute, errCheck}}, func(e *reserveEnv) []runStep {
-			return []runStep{ending(finished(implementerReport, sess1, 3, 1), e.left(10*time.Minute))}
-		}, 1, usage.CauseJobDeadline, "the check retry needs 10m0s before the job deadline, and 7m0s is left"},
-		"AC-15: the turn-limit resume": {[]checkRun{{3 * time.Minute, errCheck}}, func(e *reserveEnv) []runStep {
+		"AC-13: the check retry": {twice(3*time.Minute, errCheck), func(e *reserveEnv) []runStep {
+			return []runStep{ending(finished(implementerReport, sess1, 3, 1), e.left(13*time.Minute))}
+		}, 1, usage.CauseJobDeadline, "the check retry needs 11m0s before the job deadline, and 7m0s is left"},
+		"AC-15: the turn-limit resume": {twice(3*time.Minute, errCheck), func(e *reserveEnv) []runStep {
 			return []runStep{ending(finished(implementerReport, sess1, 3, 1), e.left(20*time.Minute)), ending(atTurnLimit("implementer", sess1, 80, 1), e.left(7*time.Minute))}
-		}, 2, usage.CauseTurnLimit, "the turn-limit resume needs 10m0s before the job deadline, and 7m0s is left"},
+		}, 2, usage.CauseTurnLimit, "the turn-limit resume needs 11m0s before the job deadline, and 7m0s is left"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newReserveEnv(t, []string{"a"}, tt.runs...)

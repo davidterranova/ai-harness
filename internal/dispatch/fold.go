@@ -205,14 +205,14 @@ func (r *stateRun) reportTLDR(report string) (tldr, bad string) {
 
 // foldRun folds the comment of a run's report (TD-4): text is the lead line and the report, tail the
 // closing, the markers and the run tag, and ci the CI handoff section between them, "" when none.
-func (r *stateRun) foldRun(report, text, ci, tail string) string {
+func (r *stateRun) foldRun(report, text, ci, tail string) runEnding {
 	tldr, bad := r.reportTLDR(report)
 	v := newReportView(text)
 	if bad != "" {
 		v.Full += "\n" + bad + "\n"
 	}
 	v.TLDR, v.CI, v.Tail = tldr, ci, tail
-	return foldReport(v, reportLimit)
+	return runEnding{reportView: v, fold: true}
 }
 
 // reportView is a report comment in named parts (TD-4): Lead+Full+CI+Note+Tail is the comment as
@@ -242,8 +242,9 @@ var htmlComment = regexp.MustCompile(`(?s)<!--.*?-->`)
 // visibleLen is the visible text of a comment in characters: without its HTML comments (NFR-1).
 func visibleLen(s string) int { return utf8.RuneCountInString(htmlComment.ReplaceAllString(s, "")) }
 
-// cutNote ends the text of "Full report" when it was cut to fit a comment (NFR-3).
-const cutNote = "\n\n_The full report is cut here to fit the size limit of a comment._"
+// cutNote ends the text of "Full report" when it was cut to fit a comment (NFR-3), and the summary of a
+// description cut to fit one (#846).
+const cutNote = "\n\n_The full report is cut here to fit the size limit of this text._"
 
 // foldReport is the comment of a report (TD-4): as written when its visible text, without the tail, is
 // at most the threshold; else the lead, the TLDR, the kept blocks, the collapsed "Full report", the CI

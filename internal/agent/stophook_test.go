@@ -244,6 +244,37 @@ func TestEachCallGetsANewHookState(t *testing.T) {
 	}
 }
 
+// #847 TD-9, EC-9: the state keeps the unstable checks, is replaced with nothing left beside it, and one
+// that cannot be read is told apart from an empty one.
+func TestTheHookStateTellsUnreadFromEmpty(t *testing.T) {
+	dir := t.TempDir()
+	h := &hookFiles{state: filepath.Join(dir, "state.json"), hook: true}
+	if o := h.outcome(); o == nil || o.Unread == nil {
+		t.Errorf("outcome of a missing state = %+v, want why it was not read", o)
+	}
+	var st HookOutcome
+	for _, want := range [][]UnstableCheck{nil, {{"a", "old"}}, {{"a", "new"}}, {{"a", "new"}, {"b", "x"}}} {
+		if len(want) > 0 {
+			st.AddUnstable(want[len(want)-1])
+		}
+		if err := WriteHookState(h.state, st); err != nil {
+			t.Fatal(err)
+		}
+		if o := h.outcome(); o == nil || o.Unread != nil || !slices.Equal(o.Unstable, want) {
+			t.Errorf("outcome = %+v, want the unstable checks %+v", o, want)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Errorf("the directory holds %v, %v; want the state alone", entries, err)
+	}
+	if err := os.WriteFile(h.state, []byte(`{"blocks":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if o := h.outcome(); o == nil || o.Unread == nil {
+		t.Errorf("outcome of a state cut short = %+v, want why it was not read", o)
+	}
+}
+
 // A call without a hook passes no --settings and reports no hook outcome; a hook without the harness
 // executable starts nothing.
 func TestClaudeCLIWithoutAStopHook(t *testing.T) {

@@ -132,9 +132,5 @@ func (r *stateRun) failKept(ctx context.Context, err error) error {
 	}
 	body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n> ⚠️ %s. The run's commit is kept on the branch `%s`, not on `%s`, so its work is not lost. Merge `%s` into `%s` and resolve the conflicts yourself%s\n\n[Run log](%s).",
 		r.agent.Name, oneLine(err.Error()), what, k.kept, k.branch, k.kept, k.branch, next, s.RunURL)
-	if ci := r.ciStopped(); ci != "" {
-		body += "\n\n" + ci
-	}
-	body += "\n\n" + r.failedClosing(err)
-	return s.finishRun(ctx, number, r.claim.ID, body+"\n\n"+r.tag)
+	return r.finish(ctx, r.ending(body, r.ciStopped(), r.failedClosing(err)))
 }

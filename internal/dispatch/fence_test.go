@@ -60,7 +60,7 @@ func TestFailedCheckKeepsFirstReportAndAddsWhatTheCheckRequired(t *testing.T) {
 	calls := 0
 	checks := func(context.Context, string, string) (string, error) {
 		calls++
-		if calls == 1 {
+		if calls <= 2 {
 			return "QF1001", errors.New("exit status 1")
 		}
 		return "ok", nil
