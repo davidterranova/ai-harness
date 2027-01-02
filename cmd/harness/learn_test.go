@@ -299,11 +299,12 @@ func giteaSource(t *testing.T) (url string, requests func() []string) {
 	t.Helper()
 	var mu sync.Mutex
 	var seen []string
+	// Written once, before the digest starts: a run stamped at each request could end after the digest's period.
+	comment := map[string]any{"id": 5, "body": reportedRun(46), "user": map[string]any{"login": "ai-bot"}, "issue_url": "https://git/acme/shop/issues/46", "created_at": time.Now()}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		seen = append(seen, r.Method+" "+r.URL.Path)
 		mu.Unlock()
-		comment := map[string]any{"id": 5, "body": reportedRun(46), "user": map[string]any{"login": "ai-bot"}, "issue_url": "https://git/acme/shop/issues/46", "created_at": time.Now()}
 		var out any
 		switch strings.TrimPrefix(r.URL.Path, "/api/v1/repos/acme/shop") {
 		case "/pulls":
