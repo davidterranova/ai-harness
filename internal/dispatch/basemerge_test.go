@@ -31,14 +31,26 @@ type baseEnv struct {
 	takes []time.Duration // of each run of the check, the later ones none
 }
 
+// untilStopped, in baseEnv.takes, is a check that runs until its context stops it, and then takes the check
+// runner's 10 seconds to end.
+const untilStopped time.Duration = -1
+
 func newBaseEnv(t *testing.T, failsOn func(tree string) bool, tips ...string) *baseEnv {
 	t.Helper()
 	e := &baseEnv{reserveEnv: newReserveEnv(t, []string{"a"})}
 	e.work.tips = tips
-	e.svc.States.Checks = func(context.Context, string, string) (string, error) {
+	e.svc.States.Checks = func(ctx context.Context, _, _ string) (string, error) {
 		e.ran = append(e.ran, e.work.tree)
 		if n := len(e.ran); n <= len(e.takes) {
-			e.clock.t = e.clock.t.Add(e.takes[n-1])
+			takes := e.takes[n-1]
+			if takes == untilStopped {
+				end, ok := ctx.Deadline()
+				if !ok {
+					t.Error("the check has no limit that stops it")
+				}
+				takes = time.Until(end) + 10*time.Second
+			}
+			e.clock.t = e.clock.t.Add(takes)
 		}
 		if failsOn(e.work.tree) {
 			return "--- FAIL", errCheck
@@ -213,11 +225,13 @@ func TestAFailureAfterAMergeIsCompared(t *testing.T) {
 		"only after the merge (AC-12)": {holds(tip1), nil, 40 * time.Minute, []string{blames, "`main`"}, []string{unknown}, []string{"+" + tip1, ""}},
 		"without it too (AC-14)":       {always, nil, 40 * time.Minute, nil, []string{blames, unknown, "`main`"}, []string{"+" + tip1, ""}},
 		"no time for it (AC-15)":       {holds(tip1), []time.Duration{time.Minute}, 11 * time.Minute, []string{unknown}, []string{blames}, []string{"+" + tip1}},
-		"cut by the time it has":       {always, []time.Duration{2 * time.Minute, time.Minute}, 13 * time.Minute, []string{unknown}, []string{blames}, []string{"+" + tip1, ""}},
+		"no time to stop it":           {holds(tip1), []time.Duration{time.Minute}, 11*time.Minute + 30*time.Second, []string{unknown}, []string{blames}, []string{"+" + tip1}},
+		"cut by the time it has":       {always, []time.Duration{2 * time.Minute, untilStopped}, 14 * time.Minute, []string{unknown}, []string{blames}, []string{"+" + tip1, ""}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newBaseEnv(t, tt.fails, tip1)
 			e.takes = tt.takes
+			e.work.returning = func() { e.clock.t = e.clock.t.Add(5 * time.Second) }
 			ran := 0
 			e.run(t, ending(report1(), e.left(tt.left)), ending(report1(), func() { ran = len(e.ran) }))
 			if len(e.runner.reqs) != 2 {
@@ -577,11 +591,13 @@ func TestARealRunResolvesTheBasesConflict(t *testing.T) {
 // #843 AC-11, AC-25, EC-16: what a stopped run leaves on the branch, with real time limits.
 func TestARealStoppedRunKeepsItsChange(t *testing.T) {
 	for name, tt := range map[string]struct {
+		start  bool // the branch is resumed, and a.go conflicts with the base: resolving it is the run's only change
 		base   map[string]string
 		second func(e *realEnv, late func()) []checkoutStep
 		first  bool // the clock moves during the first call
 		merged bool
 	}{
+		"EC-16: the start's merge completed, the newer one undone": {start: true, base: map[string]string{"a.go": "package newer\n"}, first: true},
 		"AC-11: the deadline during the resolution": {base: map[string]string{"b.go": "package base\n"},
 			second: func(_ *realEnv, late func()) []checkoutStep {
 				return []checkoutStep{{do: func(*testing.T, string) { late() }, err: errors.New("signal: killed")}}
@@ -593,8 +609,15 @@ func TestARealStoppedRunKeepsItsChange(t *testing.T) {
 			var skipped time.Duration
 			e.svc.Now = func() time.Time { return time.Now().Add(skipped) }
 			e.svc.JobTimeout, e.svc.Deadline = 55*time.Minute, time.Now().Add(50*time.Minute)
-			var tip string
-			e.runner.steps = []checkoutStep{during(implementB(), func(string) {
+			var tip, startTip string
+			call, file, want := implementB(), "b.go", "package a // b\n"
+			if tt.start {
+				branchOnOrigin(t, e.origin, implementerBranch, func(dir string) { writeFile(t, filepath.Join(dir, "a.go"), "package ours\n") })
+				startTip = baseMoves(t, e.origin, "main", map[string]string{"a.go": "package theirs\n"})
+				file, want = "a.go", "package both\n"
+				call.do = writes(map[string]string{file: want}).do
+			}
+			e.runner.steps = []checkoutStep{during(call, func(string) {
 				tip = baseMoves(t, e.origin, "main", tt.base)
 				if tt.first {
 					skipped = 41 * time.Minute
@@ -605,8 +628,11 @@ func TestARealStoppedRunKeepsItsChange(t *testing.T) {
 			}
 			runState(t, e.svc)
 			report := lastComment(e.mem, 4)
-			if got := remoteFile(t, e.origin, implementerBranch, "b.go"); got != "package a // b\n" {
-				t.Errorf("b.go = %q", got)
+			if got := remoteFile(t, e.origin, implementerBranch, file); got != want {
+				t.Errorf("%s = %q, want %q", file, got, want)
+			}
+			if tt.start && !e.branchHolds(t, startTip) {
+				t.Error("the branch does not hold the merge of the run's start")
 			}
 			if e.branchHolds(t, tip) != tt.merged {
 				t.Errorf("the branch holds the base's tip: %t, want %t", !tt.merged, tt.merged)

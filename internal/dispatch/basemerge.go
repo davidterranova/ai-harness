@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -90,16 +91,19 @@ func (b *baseSteps) merges() []gitops.BaseMerge {
 	return out
 }
 
-// merged tells whether a base step merged the base: a reply that changes no file is then no run without a
-// change. Nil-safe, as the other methods of runWork.
-func (w *runWork) merged() bool { return w != nil && len(w.steps.merges()) > 0 }
+// merged tells whether a base step committed a merge, the one of the run's start included (settleStart): the
+// run's change can then be in it or in the base, so a working tree without a change is no run without one.
+// Nil-safe, as the other methods of runWork.
+func (w *runWork) merged() bool {
+	return w != nil && (w.steps.settled || len(w.steps.merges()) > 0)
+}
 
 // limitReached tells whether the usage limit ended a resolution.
 func (w *runWork) limitReached() bool { return w != nil && w.steps.limited }
 
 // commit commits the run's change, always with a commit of its own after a merge of the base step (TD-1).
 func (r *stateRun) commit(ctx context.Context, message string) (string, error) {
-	if r.work != nil && (r.work.steps.settled || r.work.merged()) {
+	if r.work.merged() {
 		return r.s.States.Work.CommitAlways(ctx, message)
 	}
 	return r.s.States.Work.Commit(ctx, message)
@@ -350,14 +354,19 @@ func (r *stateRun) compare(ctx context.Context, check string) (*baseFinding, err
 	return b.finding, nil
 }
 
+// compareMargin is the time kept between the end of a comparison and the last moment a check retry may start:
+// stopping the check, for which the check runner waits up to 10 seconds, and putting the checkout back, a few
+// git commands over the whole tree. Without it, a comparison stopped by its limit costs the retry (NFR-3).
+const compareMargin = time.Minute
+
 // passesWithout runs the check at the point before, then puts the checkout back. known is false when it did
-// not run, or did not end in the time a check retry leaves (NFR-3). The run counts in no result, no reserve
-// and no memory figure of the run.
+// not run, or did not end in the time a check retry and compareMargin leave. The run counts in no result, no
+// reserve and no memory figure of the run.
 func (r *stateRun) passesWithout(ctx context.Context, check string, before gitops.Point) (passes, known bool, err error) {
 	s, work := r.s, r.s.States.Work
 	cancel := context.CancelFunc(func() {})
 	checkCtx := ctx
-	end := s.Deadline.Add(-ResumeReserve - s.checkReserve(r.agent, r.resumeGate()))
+	end := s.Deadline.Add(-ResumeReserve - s.checkReserve(r.agent, r.resumeGate()) - compareMargin)
 	over := func() bool { return !s.Deadline.IsZero() && !s.now().Before(end) }
 	if over() {
 		return false, false, nil

@@ -24,6 +24,8 @@ type fakeBase struct {
 	fetched []string // the bases FetchBase was called with
 	settled []string // the bases SettleMerge was called with
 	always  int      // the calls of CommitAlways
+	// returning, when set, is called by each ReturnTo, which takes time on a real repository.
+	returning func()
 }
 
 func (f *fakeBase) FetchBase(_ context.Context, _, base string) (string, bool, error) {
@@ -41,7 +43,13 @@ func (f *fakeBase) Point(_ context.Context, base string) (gitops.Point, error) {
 	return gitops.Point{Head: "head" + f.tree, Base: base, Tree: f.tree}, nil
 }
 
-func (f *fakeBase) ReturnTo(_ context.Context, p gitops.Point) error { f.tree = p.Tree; return nil }
+func (f *fakeBase) ReturnTo(_ context.Context, p gitops.Point) error {
+	if f.returning != nil {
+		f.returning()
+	}
+	f.tree = p.Tree
+	return nil
+}
 
 func (f *fakeBase) BringBase(_ context.Context, before gitops.Point, tip string) (gitops.MergeResult, error) {
 	if f.bringErr != nil {

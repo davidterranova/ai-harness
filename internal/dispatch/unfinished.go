@@ -278,7 +278,7 @@ func (r *stateRun) save(ctx context.Context, cause error) (*savedWork, error) {
 			delete(r.ci, p) // a half-merged CI file is no change to hand over
 		}
 		return &savedWork{lost: fmt.Sprintf("Its work was not kept and nothing was pushed: the merge of `%s` into `%s` is not resolved in %s.", w.mergedFrom, w.branch, quoteAll(unresolved))}, nil
-	case w.merged(): // right before it, the run had a change: the base may hold all of it by now (EC-16 of #843)
+	case w.merged(): // the run had a change before it, now perhaps all in the base or in that merge (EC-16 of #843)
 	case len(changed) == 0 && len(r.ci) > 0:
 		return &savedWork{lost: "It changed only CI files, which agents may not push, so nothing was pushed."}, nil
 	case len(changed) == 0:
