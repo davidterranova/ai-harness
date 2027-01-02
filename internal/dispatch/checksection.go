@@ -36,6 +36,19 @@ type checkNotes struct {
 
 func (n checkNotes) empty() bool { return len(n.unstable) == 0 && len(n.unconfirmed) == 0 }
 
+// forPull are the notes a pull request shows: the unstable checks only, as a failure that was not confirmed
+// is about an attempt the delivered change came after.
+func (n checkNotes) forPull() checkNotes { return checkNotes{unstable: n.unstable} }
+
+// unstableCommands are the commands of the unstable checks; nil without any.
+func (n checkNotes) unstableCommands() []string {
+	var out []string
+	for _, u := range n.unstable {
+		out = append(out, u.command)
+	}
+	return out
+}
+
 // noteChecks adds the outcomes of a pass to the notes of the gate's run.
 func (g *resumeGate) noteChecks(outcomes []checkOutcome) {
 	if g == nil {
@@ -89,7 +102,7 @@ func (n checkNotes) section(limit int) string {
 			b.WriteString("\n" + quoteOutput(output) + "\n")
 		}
 		if cut {
-			b.WriteString("\n_The outputs are shortened to fit the size limit of a comment._\n")
+			b.WriteString("\n_The outputs are shortened to fit the size limit of this text._\n")
 		}
 	}
 	if len(n.unconfirmed) > 0 {
@@ -172,12 +185,16 @@ func (e runEnding) written() string {
 // with is the comment with the section of the notes n before its tail, at most room bytes long: the outputs
 // are shortened first, in equal shares and down to nothing, then the text of the report (#845, EC-12). The
 // names of the checks and the CI patch are never cut. Without notes it is the comment as written.
-func (e runEnding) with(n checkNotes, room int) string {
+func (e runEnding) with(n checkNotes, room int) string { return e.within(n, room, room) }
+
+// within is with for a text whose outputs get only the room under target, at most room: the report is cut
+// only when the text without outputs is longer than room, and then down to target too.
+func (e runEnding) within(n checkNotes, target, room int) string {
 	if n.empty() {
 		return e.written()
 	}
-	// What the report leaves of the room is for the section, so that the outputs yield before the report does.
-	section := n.fitted(room - len(e.written()) - len("\n\n\n\n"))
+	// What the report leaves of the target is for the section, so that the outputs yield before the report does.
+	section := n.fitted(target - len(e.written()) - len("\n\n\n\n"))
 	tail := "\n\n" + section + "\n\n" + strings.TrimLeft(e.Tail, "\n")
 	grown := len(tail) - len(e.Tail)
 	e.Tail = tail
@@ -187,8 +204,8 @@ func (e runEnding) with(n checkNotes, room int) string {
 		}
 		e.fold = false
 	}
-	if over := len(e.written()) - room; over > 0 {
-		e.Full = truncate(e.Full, max(len(e.Full)-over-len(cutNote)-4, 0)) + cutNote
+	if size := len(e.written()); size > room {
+		e.Full = truncate(e.Full, max(len(e.Full)-(size-target)-len(cutNote)-4, 0)) + cutNote
 	}
 	return e.written()
 }

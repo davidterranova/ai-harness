@@ -1456,10 +1456,16 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	var notes []string
 	if errors.Is(err, forge.ErrNotFound) {
 		var note string
-		pr, note, err = s.createPull(ctx, number, forge.PullRequest{
-			Head: branch, Base: base, Title: subject,
-			Body: s.withNext(ctx, number, fmt.Sprintf("Closes #%d\n\n%s\n\n%s---\nOpened by the `%s` agent ([run](%s)). It is reviewed before it is merged.", number, summary, handoff, r.agent.Name, s.RunURL)),
-		})
+		pr = forge.PullRequest{Head: branch, Base: base, Title: subject}
+		// The section on the unstable checks goes before the handoff, so that no output reads as its patch.
+		pr.Body, err = r.newDescription(ctx, pr, runEnding{reportView: reportView{
+			Lead: fmt.Sprintf("Closes #%d\n\n", number),
+			Full: summary,
+			Tail: fmt.Sprintf("\n\n%s---\nOpened by the `%s` agent ([run](%s)). It is reviewed before it is merged.", handoff, r.agent.Name, s.RunURL),
+		}})
+		if err == nil {
+			pr, note, err = s.createPull(ctx, number, pr)
+		}
 		if note != "" {
 			notes = append(notes, note)
 		}
@@ -1522,6 +1528,9 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 			notes = append(notes, notReady)
 		}
 		notes = addNotes(notes, end.lines()...)
+		if note := r.nameUnstable(ctx, pr); note != "" {
+			notes = append(notes, note)
+		}
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "✅ **The `%s` agent opened %s** on `%s`.\n\n%s\n", r.agent.Name, pr.URL, branch, summary)

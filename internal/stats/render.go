@@ -13,8 +13,9 @@ import (
 
 // Tables are the tables `--by` selects: the tickets (with those at or over budget), the totals by
 // agent, model, workflow and week, the challenger's counts, the outcomes, the problems the agents
-// reported, and the blocking findings, the one table an empty `--by` leaves out (withFindings).
-var Tables = []string{"ticket", "agent", "model", "workflow", "week", "challenge", "outcome", "problem", findingTable}
+// reported, the unstable checks, and the blocking findings, the one table an empty `--by` leaves out
+// (withFindings).
+var Tables = []string{"ticket", "agent", "model", "workflow", "week", "challenge", "outcome", "problem", checkTable, findingTable}
 
 // findingTable is the listing of the blocking findings.
 const findingTable = "finding"
@@ -71,7 +72,7 @@ func (r Report) totalTables(by string) []totalTable {
 
 // Write prints the report on repo in a format (Formats), with every table but the findings, or the
 // one by selects (Tables). The three formats carry the same rows and numbers. server is the forge's
-// base URL, which the links to the runs that reported a problem and to the reviews start with.
+// base URL, which the links to the runs of a problem or an unstable check and to the reviews start with.
 func Write(w io.Writer, server, repo string, r Report, by, format string) error {
 	if err := CheckBy(by); err != nil {
 		return err
@@ -127,6 +128,9 @@ func writeMarkdown(w io.Writer, server, repo string, r Report, by string) error 
 	}
 	if withFindings(by) {
 		findingsMarkdown(&b, server, repo, r.Findings)
+	}
+	if withChecks(by) {
+		checksMarkdown(&b, server, repo, r.UnstableChecks)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
@@ -249,12 +253,16 @@ func writeJSON(w io.Writer, server, repo string, r Report, by string) error {
 		Outcomes   *outcomesJSON   `json:"outcomes,omitempty"`
 		Problems   *[]problemJSON  `json:"problems,omitempty"`
 		Findings   *[]findingJSON  `json:"findings,omitempty"`
+		Checks     *[]checkJSON    `json:"unstable_checks,omitempty"`
 	}{Repo: repo, From: r.From.UTC().Format(time.RFC3339), To: r.To.UTC().Format(time.RFC3339)}
 	if withProblems(by) {
 		doc.Problems = problemsJSON(server, repo, r.Problems)
 	}
 	if withFindings(by) {
 		doc.Findings = findingsJSON(server, repo, r.Findings)
+	}
+	if withChecks(by) {
+		doc.Checks = checksJSON(server, repo, r.UnstableChecks)
 	}
 	if withChallenges(by) {
 		doc.Challenges = r.Challenges.json()
@@ -305,6 +313,9 @@ func writeCSV(w io.Writer, server, repo string, r Report, by string) error {
 	}
 	if withFindings(by) {
 		blocks = append(blocks, findingsCSV(server, repo, r.Findings))
+	}
+	if withChecks(by) {
+		blocks = append(blocks, checksCSV(server, repo, r.UnstableChecks))
 	}
 	for i, block := range blocks {
 		if i > 0 {

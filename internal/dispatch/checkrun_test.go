@@ -173,8 +173,8 @@ func TestTheRuleOfAFailedCheck(t *testing.T) {
 	}
 }
 
-// #845 AC-1, FR-1, FR-4, FR-5, FR-8, NFR-4: a check that fails once then passes costs no attempt, and only the
-// closing comment names it.
+// #845 AC-1, FR-1, FR-4, FR-5, FR-8, NFR-4, #846 AC-2, FR-6: a check that fails once then passes costs no
+// attempt, and the closing comment and the new pull request's description name it, with its output.
 func TestACheckThatPassesTheSecondTimeIsDelivered(t *testing.T) {
 	e := newReserveEnv(t, []string{"a"})
 	ran := e.plays(play{time.Minute, "--- FAIL: TestFlaky", errCheck}, play{2 * time.Minute, "ok", nil})
@@ -183,7 +183,12 @@ func TestACheckThatPassesTheSecondTimeIsDelivered(t *testing.T) {
 		t.Fatalf("%d calls, %d pull requests, ran %v; want the change delivered after one call:\n%s", len(e.runner.reqs), len(e.mem.Pulls), *ran, report)
 	}
 	mustContain(t, "report", report, "⚠️ **Unstable checks.**", "- `a`\n\n```\n--- FAIL: TestFlaky\nexit status 1\n```")
-	lacks(t, "pull request", e.mem.Pulls[0].Body, "TestFlaky", "Unstable checks", "required a fix")
+	pr := e.mem.Pulls[0]
+	mustContain(t, "pull request", pr.Body, "⚠️ **Unstable checks.**", "- `a`\n\n```\n--- FAIL: TestFlaky\nexit status 1\n```\n\n---\nOpened by")
+	lacks(t, "pull request", pr.Body, "required a fix", "shortened")
+	if n := len(e.mem.Comments[pr.Number]); n != 0 {
+		t.Errorf("%d comments on the new pull request, want none", n)
+	}
 	lacks(t, "commit message", e.work.commits[0], "TestFlaky", "Unstable checks", "required a fix")
 	mustContain(t, "log", e.logs.String(), `msg="project check settled" issue=4 agent=implementer check=a first_run=1m0s second_run=2m0s result=unstable`)
 }
@@ -321,7 +326,13 @@ func TestTheReviewerIsToldOfUnstableAndUnconfirmedChecks(t *testing.T) {
 	if err != nil || len(reviews) != 1 {
 		t.Fatalf("%d reviews, %v", len(reviews), err)
 	}
-	lacks(t, "review", reviews[0].Body, "flaky", "nstable", "not confirmed")
+	lacks(t, "review", reviews[0].Body, "flaky", "Unstable checks", "not confirmed")
+	if got := recordOf(t, reviews[0].Body).UnstableChecks; !slices.Equal(got, []string{"a"}) { // #846 FR-14
+		t.Errorf("the record has the unstable checks %q, want a", got)
+	}
+	if n := len(mem.Comments[mem.Pulls[0].Number]); n != 0 { // #846 TD-8: a review delivers nothing
+		t.Errorf("%d comments on the pull request, want none", n)
+	}
 }
 
 // #845 AC-20, FR-16, TD-12: the work of a stopped run has every check run once before any second run, and its

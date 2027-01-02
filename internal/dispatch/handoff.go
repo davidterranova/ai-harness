@@ -206,6 +206,9 @@ func (r *stateRun) handOver(ctx context.Context, branch string, pr forge.PullReq
 	}
 	s.setAgentLabel(ctx, number, "")
 	notes = addNotes(notes, s.endGate(ctx, number, pr, round).lines()...)
+	if note := r.nameUnstable(ctx, pr); note != "" {
+		notes = append(notes, note)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "📤 **The `%s` agent handed CI changes over on %s**; no file was pushed to `%s`.\n", r.agent.Name, pr.URL, branch)
 	if _, summary, ok := reportParts(report); ok && summary != "" {

@@ -637,7 +637,13 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 			}
 		}
 	}
-	return rr.endWith(ctx, resolveResolved, rr.report(sha, out, other, note))
+	e := rr.report(sha, out, other, note)
+	if !rr.own { // else the report is on the pull request itself, and names the unstable checks there
+		if n := r.nameUnstable(ctx, rr.pr); n != "" {
+			e.CI += fmt.Sprintf("\n> ⚠️ %s\n", n)
+		}
+	}
+	return rr.endWith(ctx, resolveResolved, e)
 }
 
 // resolveTask is the agent's prompt: the merge, and nothing else (FR-9). open are the files to resolve,
