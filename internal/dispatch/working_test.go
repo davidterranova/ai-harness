@@ -23,7 +23,7 @@ func nextJob(svc *Service) *Service {
 	j := *svc
 	j.gateRead, j.gateUntil, j.undeferred, j.retried = false, time.Time{}, nil, nil
 	j.opened, j.ran, j.changedTickets, j.trials = nil, nil, nil, nil
-	j.holds, j.released, j.heldCommands, j.heldLogged = nil, nil, nil, nil
+	j.holds, j.released, j.heldCommands, j.heldLogged, j.handedOver = nil, nil, nil, nil, nil
 	return &j
 }
 

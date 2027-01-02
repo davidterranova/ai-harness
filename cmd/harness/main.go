@@ -774,10 +774,10 @@ func checkNotRetired(ctx context.Context, base, dir string, published map[string
 	return errors.Join(errs...)
 }
 
-// printSweep writes what the sweep did: the runs the age rule failed, and the lost runs it re-ran or
-// failed.
+// printSweep writes what the sweep did: the runs the age rule failed, the lost runs it re-ran or failed,
+// and the stopped runs it released for the next job to continue.
 func printSweep(w io.Writer, r dispatch.SweepResult) error {
-	_, err := fmt.Fprintf(w, "failed %d run(s) that never reported\nre-ran %d lost run(s)\nfailed %d lost run(s)\n", r.Stale, r.LostRerun, r.LostFailed)
+	_, err := fmt.Fprintf(w, "failed %d run(s) that never reported\nre-ran %d lost run(s)\nfailed %d lost run(s)\nhanded over %d stopped run(s)\n", r.Stale, r.LostRerun, r.LostFailed, r.Continued)
 	return err
 }
 

@@ -91,7 +91,7 @@ const checkCommandLimit = 200
 // BuildUnfinished returns the statement, markers included.
 func BuildUnfinished(u Unfinished) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n🚧 **Unfinished work**: the `%s` agent was stopped before it finished, so do not merge this pull request. Comment `/ai retry` on the ticket to continue from it.\n\n**What stopped it:** %s\n\n",
+	fmt.Fprintf(&b, "%s\n🚧 **Unfinished work**: the `%s` agent was stopped before it finished, so do not merge this pull request. The agent's next run continues from it: the report on the ticket says whether the engine starts that run by itself; if not, comment `/ai retry` there.\n\n**What stopped it:** %s\n\n",
 		UnfinishedBegin, u.Agent, plainLine(u.Stop))
 	if len(u.Checks) == 0 {
 		b.WriteString("**Project checks:** the repository has none.\n")
