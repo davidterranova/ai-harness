@@ -54,6 +54,24 @@ type Workspace interface {
 	// FileAtHead reads a file of the checked-out HEAD, read-only: the reviewer's CI-handoff section
 	// tells by it whether the branch holds a handoff's change.
 	FileAtHead(ctx context.Context, path string) (gitops.HeadFile, error)
+
+	// The base step (basemerge.go). gitops says what each leaves after an error.
+
+	// FetchBase fetches the base without moving origin/<base>, and tells whether HEAD holds its tip.
+	FetchBase(ctx context.Context, branch, base string) (tip string, held bool, err error)
+	// Point records the checkout, and ReturnTo puts it back to a recorded state.
+	Point(ctx context.Context, base string) (gitops.Point, error)
+	ReturnTo(ctx context.Context, p gitops.Point) error
+	// BringBase merges the tip under the uncommitted change, or leaves a conflicting merge in progress,
+	// which SettleMerge completes onto head, the branch's commit from before it.
+	BringBase(ctx context.Context, before gitops.Point, tip string) (gitops.MergeResult, error)
+	SettleMerge(ctx context.Context, base, head string) error
+	// WithoutMerges puts the checkout on the change of a commit without these merges.
+	WithoutMerges(ctx context.Context, merges []gitops.BaseMerge, change string) (left []string, err error)
+	// ChangedBetween lists the paths that differ between two commits.
+	ChangedBetween(ctx context.Context, from, to string) ([]string, error)
+	// CommitAlways is Commit that makes a commit even of no change.
+	CommitAlways(ctx context.Context, message string) (string, error)
 }
 
 var _ Workspace = gitops.Repo{}
@@ -488,7 +506,7 @@ func (s *Service) runState(ctx context.Context, number int64, timed bool) (bool,
 			if detail := jobStopDetail(err); detail != "" {
 				body += "\n\n" + detail
 			}
-			return true, r.finish(ctx, r.ending(body, r.ciStopped(), r.failedClosing(err)))
+			return true, r.finish(ctx, r.ending(body+r.baseReport(false), r.ciStopped(), r.failedClosing(err)))
 		}
 		if lim, ok := agent.UsageLimit(err); ok {
 			return true, r.deferRun(ctx, lim)
@@ -499,6 +517,7 @@ func (s *Service) runState(ctx context.Context, number int64, timed bool) (bool,
 		if agent.CannotStart(err) {
 			next = cannotStartAdvice(err, "comment `/ai retry`") + fmt.Sprintf("\n\n[Run log](%s).", s.RunURL)
 		}
+		next += r.baseReport(false)
 		if ci := r.ciStopped(); ci != "" {
 			next += "\n\n" + ci
 		}
@@ -670,7 +689,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 			}
 		}
 	}
-	r.work = &runWork{branch: branch, base: base, mergedFrom: mergedFrom, merge: merge}
+	r.work = &runWork{branch: branch, base: base, mergedFrom: mergedFrom, merge: merge, steps: baseSteps{on: true}}
 	in, err := r.gatherWork(ctx, branch, resumed, true, mergedFrom, merge)
 	if err != nil {
 		return err
@@ -820,6 +839,9 @@ func (o attemptOutcome) unanswered(acs []string, description string) attemptOutc
 //
 // A further call that does not fit before the job deadline ends the run with a *refusedCallError
 // (#723, FR-17), but for the Coverage request, without which the earlier report stands (EC-13).
+//
+// In an implementer's state run, the base that moved meanwhile is merged right before each check step
+// (baseStep, #843), and a check that fails right after such a merge is compared without it (compare).
 func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.MergeResult, needReport bool) (attemptOutcome, error) {
 	s := r.s
 	var out attemptOutcome
@@ -843,7 +865,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 			}
 			resume = s.retrySession(r.is.Number, r.agent.Name, session)
 		}
-		res, err := s.runAgent(ctx, r.is.Number, r.agent, r.withCIKept(t), r.resumeGate(), resume)
+		res, err := s.runAgent(ctx, r.is.Number, r.agent, r.withUndone(r.withCIKept(t)), r.resumeGate(), resume)
 		r.add(res)
 		session = res.SessionID
 		// Only the error itself, never one joined with a change of the checkout's git state: the resume of
@@ -874,7 +896,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 		if err != nil {
 			return out, err
 		}
-		if len(changed) == 0 && !r.continues && !merge.Merged && len(merge.Conflicts) == 0 {
+		if len(changed) == 0 && !r.continues && !merge.Merged && len(merge.Conflicts) == 0 && !r.work.merged() {
 			out.noChange = true
 			return out, nil
 		}
@@ -889,6 +911,9 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 		reported := !needReport || commitLine.MatchString(res.Text)
 		if reported && (out.first == "" || replyToCoverage) { // the reply to the Coverage request is the report (A-7)
 			out.first = res.Text
+		}
+		if session, err = r.baseStep(ctx, session); err != nil {
+			return out, err
 		}
 		failed, fails, err := r.runChecks(ctx)
 		if err != nil {
@@ -910,7 +935,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 				continue
 			}
 			missing := uncoveredACs(acs, out.posted()...)
-			if len(missing) > 0 && before == nil {
+			if len(missing) > 0 && before == nil && !r.work.limitReached() {
 				s.Log.Info("coverage request: the report leaves acceptance criteria without a line", "issue", r.is.Number, "agent", r.agent.Name, "missing", strings.Join(missing, ","))
 				kept := out
 				before = &kept
@@ -924,10 +949,14 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 			return out, nil
 		}
 		out.lastFailed = failed.Command
-		if attempt == MaxAttempts {
-			return out, stillFails(failed, attempt)
+		finding, err := r.compare(ctx, failed.Command)
+		if err != nil {
+			return out, err
 		}
-		t = fixedTask(followUpPart, fixTaskOf(failed))
+		if attempt == MaxAttempts {
+			return out, stillFails(failed, attempt, finding)
+		}
+		t = fixedTask(followUpPart, fixTask(failed, finding))
 		next = callCheck
 	}
 }
@@ -1415,6 +1444,7 @@ func (r *stateRun) ask(ctx context.Context, q agentQuestion) error {
 	if offersOK(r.agent) {
 		reply += "\n" + okLine
 	}
+	reply += r.baseReport(false)
 	if ci := r.ciStopped(); ci != "" {
 		reply += "\n\n" + strings.TrimRight(ci, "\n")
 	}
@@ -1445,7 +1475,7 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	if len(gap) > 0 {
 		summary += "\n\n" + coverageGapLine(gap)
 	}
-	sha, err := s.States.Work.Commit(ctx, subject+"\n\n"+summary+fmt.Sprintf("\n\nRefs #%d", number))
+	sha, err := r.commit(ctx, subject+"\n\n"+summary+fmt.Sprintf("\n\nRefs #%d", number))
 	if err != nil {
 		return err
 	}
@@ -1547,6 +1577,9 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	}
 	for _, n := range notes {
 		fmt.Fprintf(&b, "\n> ⚠️ %s\n", n)
+	}
+	if steps := r.baseReport(true); steps != "" {
+		b.WriteString(strings.TrimPrefix(steps, "\n") + "\n")
 	}
 	if stat != "" {
 		fmt.Fprintf(&b, "\n<details><summary>Files changed</summary>\n\n```\n%s\n```\n</details>\n", stat)
@@ -1709,8 +1742,9 @@ func fixTaskFor(o checkOutcome, why string) string {
 	return t
 }
 
-// stillFails ends a run whose check o still fails at its last attempt.
-func stillFails(o checkOutcome, attempts int) error {
+// stillFails ends a run whose check o still fails at its last attempt. f is what the comparison without the
+// merge of the base found, nil for nothing.
+func stillFails(o checkOutcome, attempts int, f *baseFinding) *checksError {
 	unsure := ""
 	if o.Unconfirmed != "" {
 		unsure = fmt.Sprintf(" (this failure was not confirmed: %s)", nextactions.UnconfirmedReason(o.Unconfirmed))
@@ -1719,7 +1753,13 @@ func stillFails(o checkOutcome, attempts int) error {
 	if cut {
 		output = "…" + output
 	}
-	return &checksError{fmt.Sprintf("the check %s still fails after %d attempts%s:\n\n%s", checkName(o.Command), attempts, unsure, quoteOutput(output))}
+	e := &checksError{stop: fmt.Sprintf("the check %s still fails after %d attempts%s", checkName(o.Command), attempts, unsure), finding: f}
+	e.msg = e.stop
+	if f != nil {
+		e.msg += ". " + f.sentence() + " Its output"
+	}
+	e.msg += ":\n\n" + quoteOutput(output)
+	return e
 }
 
 // quoteAll lists items as Markdown code. They are often file names, which an agent chooses: the engine's

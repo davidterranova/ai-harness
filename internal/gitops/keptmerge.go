@@ -113,24 +113,41 @@ func (r Repo) contains(ctx context.Context, ref, commit string) (bool, error) {
 // commits it makes on the way are on no ref.
 func (r Repo) combine(ctx context.Context, commit string, refs ...string) (tree string, conflicts []string, err error) {
 	for _, ref := range refs {
-		var exit *exec.ExitError
-		out, err := r.gitEnv(ctx, nil, "", "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", commit, ref)
-		if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) { // 1: the merge conflicts
-			return "", nil, err
-		}
-		fields := splitZ(out) // the tree, then the conflicting paths
-		if len(fields) == 0 {
-			return "", nil, fmt.Errorf("git merge-tree of %s gave no tree", ref)
-		}
-		tree = fields[0]
-		conflicts = append(conflicts, fields[1:]...)
-		next, err := r.git(ctx, "-c", "user.name="+r.AuthorName, "-c", "user.email="+r.AuthorEmail, "commit-tree", tree, "-p", commit, "-p", ref, "-m", "Kept merge with "+ref)
+		merged, clash, err := r.mergeTrees(ctx, commit, ref)
 		if err != nil {
 			return "", nil, err
 		}
-		commit = strings.TrimSpace(next)
+		tree, conflicts = merged, append(conflicts, clash...)
+		if commit, err = r.commitTree(ctx, tree, "Kept merge with "+ref, commit, ref); err != nil {
+			return "", nil, err
+		}
 	}
 	return tree, uniq(conflicts), nil
+}
+
+// mergeTrees merges two commits without a working tree. It returns the resulting tree, with conflict markers
+// where the merge conflicts, and the paths it conflicts in.
+func (r Repo) mergeTrees(ctx context.Context, ours, theirs string) (tree string, conflicts []string, err error) {
+	var exit *exec.ExitError
+	out, err := r.gitEnv(ctx, nil, "", "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs)
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) { // 1: the merge conflicts
+		return "", nil, err
+	}
+	fields := splitZ(out) // the tree, then the conflicting paths
+	if len(fields) == 0 {
+		return "", nil, fmt.Errorf("git merge-tree of %s gave no tree", theirs)
+	}
+	return fields[0], uniq(fields[1:]), nil
+}
+
+// commitTree makes a commit of the tree-ish with these parents, on no ref, and returns its hash.
+func (r Repo) commitTree(ctx context.Context, tree, message string, parents ...string) (string, error) {
+	args := []string{"-c", "user.name=" + r.AuthorName, "-c", "user.email=" + r.AuthorEmail, "commit-tree", tree, "-m", message}
+	for _, p := range parents {
+		args = append(args, "-p", p)
+	}
+	out, err := r.git(ctx, args...)
+	return strings.TrimSpace(out), err
 }
 
 // overlay makes the files of the working tree those of tree, but for the protected paths, and leaves the
@@ -140,6 +157,12 @@ func (r Repo) overlay(ctx context.Context, tree string) error {
 	if err != nil {
 		return err
 	}
+	return r.replaceFiles(ctx, now, tree, isProtected)
+}
+
+// replaceFiles turns the files of the working tree, which are those of the tree now, into those of tree, but
+// for the paths skip picks (nil: none). The index and the ignored files stay as they are.
+func (r Repo) replaceFiles(ctx context.Context, now, tree string, skip func(path string) bool) error {
 	out, err := r.git(ctx, "diff-tree", "-r", "--no-renames", "--name-status", "-z", now, tree)
 	if err != nil {
 		return err
@@ -148,7 +171,7 @@ func (r Repo) overlay(ctx context.Context, tree string) error {
 	fields := splitZ(out)
 	for i := 0; i+1 < len(fields); i += 2 {
 		status, path := fields[i], fields[i+1]
-		if len(Protected([]string{path})) > 0 {
+		if skip != nil && skip(path) {
 			continue
 		}
 		if status != "D" {
@@ -179,6 +202,16 @@ func (r Repo) overlay(ctx context.Context, tree string) error {
 // WorkTree is the hash of the tree that Commit would record for the working tree, without the protected
 // paths: equal hashes mean that nothing an agent may push changed in between. The index stays as it is.
 func (r Repo) WorkTree(ctx context.Context) (string, error) {
+	return r.treeOfIndex(ctx, func(env []string) error {
+		args := append([]string{"rm", "--quiet", "--cached", "--force", "-r", "--ignore-unmatch", "--"}, ProtectedPrefixes...)
+		_, err := r.gitEnv(ctx, env, "", args...)
+		return err
+	})
+}
+
+// treeOfIndex is the hash of the tree of the whole working tree, after edit changed it: edit gets the
+// environment of an index of its own, which holds every file but the ignored ones.
+func (r Repo) treeOfIndex(ctx context.Context, edit func(env []string) error) (string, error) {
 	out, err := r.git(ctx, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return "", err
@@ -195,8 +228,7 @@ func (r Repo) WorkTree(ctx context.Context) (string, error) {
 		if _, err := r.gitEnv(ctx, env, "", "add", "--all"); err != nil {
 			return err
 		}
-		args := append([]string{"rm", "--quiet", "--cached", "--force", "-r", "--ignore-unmatch", "--"}, ProtectedPrefixes...)
-		if _, err := r.gitEnv(ctx, env, "", args...); err != nil {
+		if err := edit(env); err != nil {
 			return err
 		}
 		out, err := r.gitEnv(ctx, env, "", "write-tree")

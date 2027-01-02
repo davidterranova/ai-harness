@@ -59,7 +59,8 @@ type fakeWork struct {
 	// earlier are returned by EarlierCommits for the commit it is asked about, earlierErr with them.
 	earlier    map[string][]string
 	earlierErr error
-	tree       func() (string, error) // what WorkTree returns, when set
+	workTree   func() (string, error) // what WorkTree returns, when set
+	fakeBase
 }
 
 func (f *fakeWork) EarlierCommits(_ context.Context, _, _, commit string) ([]string, error) {
@@ -113,8 +114,8 @@ func (f *fakeWork) ContinueMerge(_ context.Context, _ string, _ gitops.KeptMerge
 
 // WorkTree is another hash once the engine has listed what an agent call changed, as if it changed something.
 func (f *fakeWork) WorkTree(context.Context) (string, error) {
-	if f.tree != nil {
-		return f.tree()
+	if f.workTree != nil {
+		return f.workTree()
 	}
 	return fmt.Sprintf("tree%d", f.calls), nil
 }
@@ -151,7 +152,10 @@ func (f *fakeWork) MergeRemote(context.Context, string) (gitops.MergeResult, err
 	return f.remote[min(f.remotes, len(f.remote))-1], nil
 }
 
-func (f *fakeWork) WithMarkers([]string) []string {
+func (f *fakeWork) WithMarkers(paths []string) []string {
+	if len(paths) > 0 && f.unresolved != nil {
+		return f.unresolved
+	}
 	if f.stuck != nil {
 		return f.stuck
 	}

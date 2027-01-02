@@ -41,7 +41,7 @@ func (e *reserveEnv) plays(runs ...play) *[]string {
 // theFilesChange makes every look at the files of the change see other files.
 func (e *reserveEnv) theFilesChange() {
 	n := 0
-	e.work.tree = func() (string, error) { n++; return strings.Repeat("x", n), nil }
+	e.work.workTree = func() (string, error) { n++; return strings.Repeat("x", n), nil }
 }
 
 // #845 TD-1, TD-2, NFR-1, NFR-4: the rule, with its limits of time, the orders of the runs and its log.

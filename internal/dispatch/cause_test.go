@@ -28,7 +28,7 @@ func TestCauseOf(t *testing.T) {
 		"a stall":                    {&agent.StalledError{Agent: "implementer"}, usage.CauseStalled},
 		"an agent that cannot start": {&agent.StartError{Reason: "too large"}, usage.CauseCannotStart},
 		"an E2BIG":                   {fmt.Errorf("exec: %w", syscall.E2BIG), usage.CauseCannotStart},
-		"a check that still fails":   {&checksError{"the check `make test` still fails"}, usage.CauseChecks},
+		"a check that still fails":   {&checksError{msg: "the check `make test` still fails"}, usage.CauseChecks},
 		"no report":                  {&reportError{"no COMMIT"}, usage.CauseReport},
 		"an unusable report":         {&unusableError{problems: []string{"no findings"}}, usage.CauseReport},
 		"a usage limit":              {&agent.UsageLimitError{}, usage.CauseOther},

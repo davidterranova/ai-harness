@@ -8,7 +8,13 @@ import (
 )
 
 // checksError ends a run whose project check still fails after the last attempt.
-type checksError struct{ msg string }
+type checksError struct {
+	msg string
+	// stop is msg without the check's output. finding is set when a merge of the base makes the check fail,
+	// or may make it fail (#843): the run's change is then kept (keepsFailedWork).
+	stop    string
+	finding *baseFinding
+}
 
 func (e *checksError) Error() string { return e.msg }
 

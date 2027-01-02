@@ -47,6 +47,7 @@ const (
 	callTestLine  = "the retry for the missing `TEST:` line"
 	callTest      = "the retry for the `TEST:` command"
 	callMoved     = "the resolution of the moved branch's conflicts"
+	callBase      = "the resolution of the base's conflicts"
 )
 
 // refusedCallError ends a run whose further call does not fit before the job deadline (#723, TD-5). It

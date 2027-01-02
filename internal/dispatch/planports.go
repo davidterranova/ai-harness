@@ -342,3 +342,36 @@ func (w planWork) EarlierCommits(context.Context, string, string, string) ([]str
 func (w planWork) FileAtHead(context.Context, string) (gitops.HeadFile, error) {
 	return planRefuse[gitops.HeadFile](w.p, "working copy: FileAtHead")
 }
+
+func (w planWork) FetchBase(context.Context, string, string) (string, bool, error) {
+	tip, err := planRefuse[string](w.p, "working copy: FetchBase")
+	return tip, false, err
+}
+
+func (w planWork) Point(context.Context, string) (gitops.Point, error) {
+	return planRefuse[gitops.Point](w.p, "working copy: Point")
+}
+
+func (w planWork) ReturnTo(context.Context, gitops.Point) error {
+	return w.p.refuse("working copy: ReturnTo")
+}
+
+func (w planWork) BringBase(context.Context, gitops.Point, string) (gitops.MergeResult, error) {
+	return planRefuse[gitops.MergeResult](w.p, "working copy: BringBase")
+}
+
+func (w planWork) SettleMerge(context.Context, string, string) error {
+	return w.p.refuse("working copy: SettleMerge")
+}
+
+func (w planWork) WithoutMerges(context.Context, []gitops.BaseMerge, string) ([]string, error) {
+	return planRefuse[[]string](w.p, "working copy: WithoutMerges")
+}
+
+func (w planWork) ChangedBetween(context.Context, string, string) ([]string, error) {
+	return planRefuse[[]string](w.p, "working copy: ChangedBetween")
+}
+
+func (w planWork) CommitAlways(context.Context, string) (string, error) {
+	return planRefuse[string](w.p, "working copy: CommitAlways")
+}
