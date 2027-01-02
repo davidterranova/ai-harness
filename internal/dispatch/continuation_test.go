@@ -424,9 +424,47 @@ func TestALostContinuationIsRunAgainOnce(t *testing.T) {
 	}
 }
 
-// AC-17, EC-11, NFR-2.
+// racingClaim is a forge where another job runs, once, just before this job posts its claim: both jobs read the
+// ticket while no claim was on it.
+type racingClaim struct {
+	*forge.Memory
+	other func()
+}
+
+func (r *racingClaim) Comment(ctx context.Context, number int64, body string) (forge.Comment, error) {
+	if other := r.other; other != nil && strings.HasPrefix(body, claimPrefix) {
+		r.other = nil
+		other()
+	}
+	return r.Memory.Comment(ctx, number, body)
+}
+
+// AC-17, NFR-2: two jobs decide to run the continuation before either has claimed it.
+func TestTwoJobsAtOnceContinueARunOnce(t *testing.T) {
+	e := newContEnv(t)
+	e.stop(t)
+	raced := false
+	e.svc.T = &racingClaim{Memory: e.mem, other: func() {
+		raced = true
+		if ran, err := nextJob(e.svc).RunState(context.Background(), 4); err != nil || !ran {
+			t.Errorf("the other job: RunState = %t, %v", ran, err)
+		}
+	}}
+	broke := runStep{err: errors.New("the CLI broke")}
+	if calls := e.job(t, 0, broke, broke); calls != 1 || !raced {
+		t.Errorf("%d agent calls (raced: %t), want 1 by the other job", calls, raced)
+	}
+	for _, c := range mustComments(t, e.mem, 4) {
+		if strings.HasPrefix(c.Body, claimPrefix) {
+			t.Errorf("a claim is left:\n%s", c.Body)
+		}
+	}
+	e.waits(t)
+}
+
+// AC-17, EC-11: a `/ai retry` beside the due continuation, and another job that starts while the agent works.
 func TestADueContinuationRunsOnce(t *testing.T) {
-	for name, retry := range map[string]bool{"with /ai retry": true, "with two jobs at once": false} {
+	for name, retry := range map[string]bool{"with /ai retry": true, "with a job while the agent works": false} {
 		t.Run(name, func(t *testing.T) {
 			e := newContEnv(t)
 			e.stop(t)
@@ -491,6 +529,29 @@ func TestTheSweepCompletesAHandOver(t *testing.T) {
 	handedOver(t, e.mem, e.svc, 4, "implementer")
 	if got := e.sweep(t); got != (SweepResult{}) {
 		t.Errorf("second sweep = %+v", got)
+	}
+}
+
+// The report of the stopped run cannot be posted: ai/working stays, so that no job finds the ticket free with
+// nothing due, and the rule of lost runs starts the agent again.
+func TestAStopWhoseReportIsNotPostedIsALostRun(t *testing.T) {
+	e := newContEnv(t)
+	e.svc.RunURL = "https://git/o/r/actions/runs/12"
+	e.svc.T = &editCounter{Memory: e.mem, fail: errors.New("the platform is down")}
+	e.runner.steps = []runStep{e.cut(nil)}
+	if _, err := nextJob(e.svc).RunState(context.Background(), 4); err == nil {
+		t.Error("RunState = nil, want the error of the report")
+	}
+	e.svc.T, e.work.resumed = e.mem, true
+	if !hasLabel(t, e.mem, 4, labelWorking) {
+		t.Fatal("ai/working is gone, though the report was not posted")
+	}
+	e.mem.SetRun(failed(12))
+	if got := e.sweep(t); got != (SweepResult{LostRerun: 1}) {
+		t.Fatalf("sweep = %+v", got)
+	}
+	if calls := e.job(t, 0, finished(wholeReport, sess1, 3, 1)); calls != 1 {
+		t.Errorf("%d agent calls after the sweep, want 1", calls)
 	}
 }
 
