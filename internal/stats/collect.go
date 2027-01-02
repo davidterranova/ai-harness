@@ -466,6 +466,7 @@ func toRun(r usage.Run, it item, ticketWorkflow string) Run {
 	out.DurationS = rec.DurationS
 	out.Memory = memoryOf(*rec)
 	out.Problems = rec.Problems
+	out.UnstableChecks = rec.UnstableChecks
 	if rec.Workflow != "" {
 		out.Workflow = rec.Workflow
 		if rec.WorkflowVersion > 0 {

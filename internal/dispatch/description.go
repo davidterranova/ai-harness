@@ -161,7 +161,11 @@ func (r *stateRun) describe(ctx context.Context, pr forge.PullRequest, report, d
 	if summary != "" {
 		fmt.Fprintf(&b, "\n%s\n", summary)
 	}
-	for _, n := range s.endGate(ctx, number, pr, round).lines() {
+	notes := s.endGate(ctx, number, pr, round).lines()
+	if note := r.nameUnstable(ctx, pr); note != "" {
+		notes = append(notes, note)
+	}
+	for _, n := range notes {
 		fmt.Fprintf(&b, "\n> ⚠️ %s\n", n)
 	}
 	if next != nil {

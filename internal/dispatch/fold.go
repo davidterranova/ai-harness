@@ -242,8 +242,9 @@ var htmlComment = regexp.MustCompile(`(?s)<!--.*?-->`)
 // visibleLen is the visible text of a comment in characters: without its HTML comments (NFR-1).
 func visibleLen(s string) int { return utf8.RuneCountInString(htmlComment.ReplaceAllString(s, "")) }
 
-// cutNote ends the text of "Full report" when it was cut to fit a comment (NFR-3).
-const cutNote = "\n\n_The full report is cut here to fit the size limit of a comment._"
+// cutNote ends the text of "Full report" when it was cut to fit a comment (NFR-3), and the summary of a
+// description cut to fit one (#846).
+const cutNote = "\n\n_The full report is cut here to fit the size limit of this text._"
 
 // foldReport is the comment of a report (TD-4): as written when its visible text, without the tail, is
 // at most the threshold; else the lead, the TLDR, the kept blocks, the collapsed "Full report", the CI

@@ -36,7 +36,8 @@ func (p Place) Link(server, repo string) string {
 	return base
 }
 
-// Problem is a problem text the runs of a period reported, with the runs that reported it.
+// Problem is a problem text the runs of a period reported, with the runs that reported it. An unstable
+// check has the same shape, with its command as the text (Report.UnstableChecks).
 type Problem struct {
 	Text string
 	// Runs is how many runs reported it; Places has where each one is recorded, in run order.
@@ -86,20 +87,20 @@ func CodeSpan(s string) string {
 	return fence + strings.ReplaceAll(s, "|", `\|`) + fence
 }
 
-// problems groups the problems of the runs from from to to by exact text: the most reported first,
-// then by text.
-func problems(tickets []Ticket, from, to time.Time) []Problem {
-	byText := map[string]*Problem{}
+// byText groups what texts gives of each run from from to to by exact text: the one of the most runs
+// first, then by text.
+func byText(tickets []Ticket, from, to time.Time, texts func(Run) []string) []Problem {
+	groups := map[string]*Problem{}
 	for _, t := range tickets {
 		for _, run := range t.Runs {
 			if run.At.Before(from) || run.At.After(to) {
 				continue
 			}
-			for _, text := range run.Problems {
-				p := byText[text]
+			for _, text := range texts(run) {
+				p := groups[text]
 				if p == nil {
 					p = &Problem{Text: text}
-					byText[text] = p
+					groups[text] = p
 				}
 				p.Runs++
 				p.Places = append(p.Places, run.Place)
@@ -109,8 +110,8 @@ func problems(tickets []Ticket, from, to time.Time) []Problem {
 			}
 		}
 	}
-	out := make([]Problem, 0, len(byText))
-	for _, p := range byText {
+	out := make([]Problem, 0, len(groups))
+	for _, p := range groups {
 		slices.Sort(p.Agents)
 		out = append(out, *p)
 	}

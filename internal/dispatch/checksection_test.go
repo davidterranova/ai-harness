@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,7 +74,19 @@ func TestEveryEndingNamesTheUnstableChecks(t *testing.T) {
 				lacks(t, "commit message", m, "FLAKY OUTPUT", "Unstable checks")
 			}
 			for _, pr := range e.mem.Pulls {
-				lacks(t, "description", pr.Body, "FLAKY OUTPUT", "Unstable checks")
+				if name != "a delivery" { // #846: only a delivery names them in the pull request
+					lacks(t, "description", pr.Body, "FLAKY OUTPUT", "Unstable checks")
+				}
+			}
+			// #846 FR-14, TD-10: the run's own record holds the check, whatever the outcome; a segment's never does.
+			for i, r := range usageRecordsOf(t, report) {
+				var want []string
+				if i == 0 {
+					want = []string{"flaky"}
+				}
+				if !slices.Equal(r.UnstableChecks, want) {
+					t.Errorf("record %d has the unstable checks %q, want %q", i, r.UnstableChecks, want)
+				}
 			}
 		})
 	}

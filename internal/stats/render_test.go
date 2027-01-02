@@ -39,6 +39,11 @@ func sample() Report {
 				Places: []Place{{Number: 4, Comment: 31}, {Number: 902, URL: "https://git/pulls/902#pullrequestreview-7"}}},
 			{Text: "docker is missing", Runs: 1, Agents: []string{"implementer"}, Places: []Place{{Number: 7, Comment: 40}}},
 		},
+		UnstableChecks: []Problem{
+			{Text: "go test ./... | tee log", Runs: 3, Agents: []string{"implementer", "reviewer"},
+				Places: []Place{{Number: 4, Comment: 31}, {Number: 902, URL: "https://git/pulls/902#pullrequestreview-7"}, {Number: 7, Comment: 40}}},
+			{Text: "make lint", Runs: 1, Agents: []string{"implementer"}, Places: []Place{{Number: 7, Comment: 41}}},
+		},
 		Findings: []Finding{{At: from, Ticket: 4, Title: "Lint, then | format", Class: "test", FindingDetail: FindingDetail{Subject: "no test covers FR-1", IDs: []string{"FR-1"}}, Place: Place{Number: 902}}},
 	}
 }
@@ -170,8 +175,8 @@ func TestTheFormatsCarryTheSameRowsAndNumbers(t *testing.T) {
 
 // TestByPrintsOneTable: `--by` prints the table it names only (AC-2).
 func TestByPrintsOneTable(t *testing.T) {
-	headings := map[string]string{"ticket": "## Tickets", "agent": "## By agent", "model": "## By model", "workflow": "## By workflow", "week": "## By week", "challenge": "## Challenges", "outcome": "## Outcomes", "problem": "## Problems", "finding": "## Blocking findings"}
-	keys := map[string][]string{"ticket": {"tickets", "over_budget"}, "agent": {"by_agent"}, "model": {"by_model"}, "workflow": {"by_workflow"}, "week": {"by_week"}, "challenge": {"challenges"}, "outcome": {"outcomes"}, "problem": {"problems"}, "finding": {"findings"}}
+	headings := map[string]string{"ticket": "## Tickets", "agent": "## By agent", "model": "## By model", "workflow": "## By workflow", "week": "## By week", "challenge": "## Challenges", "outcome": "## Outcomes", "problem": "## Problems", "check": "## Unstable checks", "finding": "## Blocking findings"}
+	keys := map[string][]string{"ticket": {"tickets", "over_budget"}, "agent": {"by_agent"}, "model": {"by_model"}, "workflow": {"by_workflow"}, "week": {"by_week"}, "challenge": {"challenges"}, "outcome": {"outcomes"}, "problem": {"problems"}, "check": {"unstable_checks"}, "finding": {"findings"}}
 	// The CSV tables are named as the JSON keys, except the outcome table's: its total is always one
 	// row, so its presence tells whether the table was written.
 	csvKeys := map[string][]string{"outcome": {"outcome_total"}}
@@ -214,7 +219,7 @@ func TestWithoutRunsTheTablesAreEmpty(t *testing.T) {
 		}
 	}
 	out := write(t, r, "", "json")
-	for _, key := range []string{"tickets", "over_budget", "by_agent", "by_model", "by_workflow", "by_week", "problems"} {
+	for _, key := range []string{"tickets", "over_budget", "by_agent", "by_model", "by_workflow", "by_week", "problems", "unstable_checks"} {
 		if !strings.Contains(out, `"`+key+`": []`) {
 			t.Errorf("json misses an empty %s:\n%s", key, out)
 		}
@@ -224,7 +229,7 @@ func TestWithoutRunsTheTablesAreEmpty(t *testing.T) {
 		t.Errorf("md misses the empty Problems section:\n%s", md)
 	}
 	// The challenger's counts and the outcome total are one row of zeros, never an empty table.
-	if cs := write(t, r, "", "csv"); strings.Count(cs, "table,") != 9 || len(csvTables(t, cs)) != 2 || len(csvTables(t, cs)["challenges"]) != 1 || len(csvTables(t, cs)["outcome_total"]) != 1 {
+	if cs := write(t, r, "", "csv"); strings.Count(cs, "table,") != 10 || len(csvTables(t, cs)) != 2 || len(csvTables(t, cs)["challenges"]) != 1 || len(csvTables(t, cs)["outcome_total"]) != 1 {
 		t.Errorf("csv:\n%s", cs)
 	}
 }
